@@ -70,8 +70,15 @@ def _cfg(name: str, default: str = "") -> str:
     return default
 
 
+_OR_KEY = re.compile(r"sk-or-[A-Za-z0-9_\-]{10,}")
+
+
 def get_key() -> str:
-    return _cfg("OPENROUTER_API_KEY", "")
+    """The OpenRouter key. If a whole config block or other text was pasted into the
+    dashboard field, pull the actual `sk-or-...` key out of it."""
+    k = _cfg("OPENROUTER_API_KEY", "")
+    m = _OR_KEY.search(k)
+    return m.group(0) if m else k
 
 
 def _headers(key: str) -> dict:
