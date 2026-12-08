@@ -1024,7 +1024,9 @@ with tabs[2]:
             st.markdown('<div class="sec-label">📅 Your week-by-week study plan</div>',
                         unsafe_allow_html=True)
             _hpw = st.slider("Study hours per week", 3, 30, 10, key="plan_hpw")
-            _weeks = planner.build_weekly_plan(timeline["per_skill"], hours_per_week=_hpw)
+            _hrs = dict(timeline["per_skill"])          # core skills first, then bonus
+            _weeks = planner.build_weekly_plan([(s, _hrs[s]) for s in missing if s in _hrs],
+                                               hours_per_week=_hpw)
             st.markdown(planner.plan_to_markdown(_weeks))
             try:
                 _ics = planner.plan_to_ics(_weeks, title=f"SkillBridge — {target_role}")

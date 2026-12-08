@@ -60,6 +60,16 @@ def test_roadmap_has_plan_and_real_links(monkeypatch):
     assert j["grounded"] is True
 
 
+def test_roadmap_schedules_core_skills_before_bonus():
+    j = client.post("/v1/roadmap", json={"role": "Data Analyst", "skills": ["Excel", "Python"],
+                                         "generate": False}).json()
+    scheduled = [it["skill"] for w in j["weekly_plan"] for it in w["items"]]
+    core, bonus = j["gap"]["missing_core"], j["gap"]["missing_bonus"]
+    assert scheduled[0] == core[0]
+    last_core = max(scheduled.index(s) for s in core)
+    assert all(scheduled.index(b) > last_core for b in bonus)
+
+
 def test_roadmap_degrades_when_llm_is_down():
     r = client.post("/v1/roadmap", json={"role": "Data Analyst"})
     j = r.json()

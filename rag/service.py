@@ -128,7 +128,11 @@ class RAGService:
         gap = analyzer.analyze_gap(list(skills or []), role)
         missing = gap["all_missing"]
         tl = analyzer.estimate_timeline(missing, hours_per_week)
-        weeks = planner.build_weekly_plan(tl["per_skill"], hours_per_week=hours_per_week)
+        # learn in priority order — core skills first (role order), then bonus — not
+        # biggest-first (estimate_timeline sorts by hours, which put bonus ML before SQL)
+        hours = dict(tl["per_skill"])
+        ordered = [(s, hours[s]) for s in missing if s in hours]
+        weeks = planner.build_weekly_plan(ordered, hours_per_week=hours_per_week)
         result = {
             "role": role,
             "gap": {k: gap[k] for k in ("match_percent", "readiness", "matched_core",
