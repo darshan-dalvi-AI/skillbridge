@@ -20,7 +20,7 @@ from roles_data import BRANCHES, ROLE_REQUIREMENTS, ROLE_SALARY_IN
 
 from . import kb
 from .generate import grounded_answer, grounded_roadmap
-from .retrieval import BM25, DenseIndex, Retriever
+from .retrieval import BM25, DEFAULT_MODE, DenseIndex, Retriever
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_INDEX_PATH = os.path.join(_HERE, "index", "kb_embeddings.json")
@@ -91,14 +91,14 @@ class RAGService:
         }
 
     # ------------------------------------------------------------ retrieval
-    def search(self, query: str, k: int = 5, mode: str = "hybrid", kinds=None) -> dict:
+    def search(self, query: str, k: int = 5, mode: str = DEFAULT_MODE, kinds=None) -> dict:
         hits, used, note = self.retriever.search(query, k, mode, kinds)
         return {"query": query, "mode_requested": mode, "mode_used": used, "note": note,
                 "results": [_hit_out(h) for h in hits]}
 
     # ------------------------------------------------------------ grounded Q&A
     def ask(self, question: str, role: str = None, skills=None, k: int = 6,
-            mode: str = "hybrid", chat_fn=None) -> dict:
+            mode: str = DEFAULT_MODE, chat_fn=None) -> dict:
         query = f"{question} {role}" if role else question
         hits, used, note = self.retriever.search(query, k, mode)
         rid = f"role:{role}" if role else None
@@ -159,7 +159,7 @@ class RAGService:
 
     # ------------------------------------------------------------ role recommendation
     def recommend_roles(self, text: str = "", skills=None, k: int = 5,
-                        mode: str = "hybrid", branch: str = None) -> dict:
+                        mode: str = DEFAULT_MODE, branch: str = None) -> dict:
         have = set(skills or []) | set(analyzer.extract_skills(text or ""))
         if not have and not (text or "").strip():
             return {"error": "empty_input"}

@@ -216,7 +216,12 @@ def rrf(*rankings, k: int = 60):
 
 
 # ============================================================== facade
-MODES = ("hybrid", "bm25", "dense")
+# Default = dense. On the 53-query eval it beat equal-weight RRF fusion on every
+# aggregate metric (Recall@5 0.909 vs 0.767): BM25's confident lexical false
+# positives outvoted correct semantic hits on paraphrased queries (0.84 -> 0.59).
+# Hybrid and BM25 remain selectable per request.
+MODES = ("dense", "hybrid", "bm25")
+DEFAULT_MODE = "dense"
 
 
 class Retriever:
@@ -224,7 +229,7 @@ class Retriever:
         self.by_id = {d["id"]: d for d in docs}
         self.bm25, self.dense = bm25, dense
 
-    def search(self, query: str, k: int = 5, mode: str = "hybrid", kinds=None, depth: int = 50):
+    def search(self, query: str, k: int = 5, mode: str = DEFAULT_MODE, kinds=None, depth: int = 50):
         """Return (hits, mode_used, note). hit = {"id", "score", "doc"}."""
         kinds = set(kinds) if kinds else None
         note = None

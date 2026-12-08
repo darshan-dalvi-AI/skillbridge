@@ -103,7 +103,7 @@ class SearchIn(BaseModel):
     query: str = Field(..., min_length=2, max_length=500,
                        examples=["how do I learn to package apps in containers"])
     k: int = Field(5, ge=1, le=20)
-    mode: Mode = "hybrid"
+    mode: Mode = Field("dense", description="dense (default; best on the eval), hybrid (RRF) or bm25")
     kinds: Optional[List[Kind]] = Field(None, description="restrict to role / skill / branch docs")
 
 
@@ -113,7 +113,7 @@ class AskIn(BaseModel):
     role: Optional[str] = Field(None, max_length=80, examples=["Data Engineer"])
     skills: List[str] = Field(default_factory=list, max_length=100, examples=[["Python", "SQL"]])
     k: int = Field(6, ge=1, le=12)
-    mode: Mode = "hybrid"
+    mode: Mode = Field("dense", description="dense (default; best on the eval), hybrid (RRF) or bm25")
 
 
 class RoadmapIn(BaseModel):
@@ -141,7 +141,7 @@ class RecommendIn(BaseModel):
     skills: List[str] = Field(default_factory=list, max_length=200, examples=[["Python", "SQL", "Excel"]])
     k: int = Field(5, ge=1, le=20)
     branch: Optional[str] = Field(None, examples=["Computer / IT"])
-    mode: Mode = "hybrid"
+    mode: Mode = Field("dense", description="dense (default; best on the eval), hybrid (RRF) or bm25")
 
 
 # =============================================================== meta

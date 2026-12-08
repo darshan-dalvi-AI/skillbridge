@@ -72,16 +72,28 @@ curl -X POST https://skillbridge-api-2vks.onrender.com/v1/ask \
 **paraphrase** (describes it without naming it) and **branch**. Metrics: Recall@k,
 Hit@k, MRR@10, nDCG@10. Full report: [`rag/eval/report.md`](rag/eval/report.md).
 
-BM25 baseline (no API key needed):
+| mode | Recall@5 | Hit@5 | MRR@10 | nDCG@10 | keyword R@5 | paraphrase R@5 | branch R@5 |
+|---|---|---|---|---|---|---|---|
+| bm25 | 0.539 | 0.641 | 0.560 | 0.536 | 1.00 | 0.22 | 0.80 |
+| **dense** (default) | **0.909** | **0.981** | **0.876** | **0.871** | 1.00 | **0.84** | 1.00 |
+| hybrid (RRF) | 0.767 | 0.868 | 0.756 | 0.744 | 1.00 | 0.59 | 1.00 |
 
-| mode | Recall@5 | MRR@10 | keyword R@5 | paraphrase R@5 |
-|---|---|---|---|---|
-| bm25 | 0.539 | 0.560 | 1.00 | 0.22 |
+**Findings**
 
-BM25 is near-perfect when the query names the skill but fails on paraphrases
-("package apps in containers" never reaches Docker) — the gap dense and hybrid
-retrieval are meant to close. Run `build_rag_index.bat` to embed the KB and
-regenerate the report with dense and hybrid numbers.
+- BM25 is near-perfect when the query names the skill (R@5 1.00) but fails on
+  paraphrases — "package apps in containers" never reaches Docker (R@5 0.22).
+- Dense embeddings close that gap: paraphrase recall **0.22 → 0.84** (≈4×), with no
+  loss on keyword queries.
+- Equal-weight Reciprocal Rank Fusion was **worse than dense alone**: BM25 returns
+  confident lexical false positives on paraphrases ("package apps" → Java, Flutter)
+  that outvote the correct semantic hits. So **dense is the default**; hybrid and BM25
+  stay selectable per request (`"mode"`), and hybrid still has the best MRR on
+  keyword and branch queries.
+- Next experiment: weighted / confidence-gated fusion, tuned on a held-out split so
+  the 53-query set isn't over-fitted.
+
+Reproduce: `build_rag_index.bat` (or `python -m rag.eval.run_eval`), or call
+`GET /v1/eval` on the live server.
 
 ## Run it
 
