@@ -33,15 +33,29 @@ EMBED_MODELS = ["openai/text-embedding-3-small"]
 
 
 # ---------------------------------------------------------------- config
+def _clean(name: str, value) -> str:
+    """Tolerate common copy-paste mistakes in dashboard env vars:
+    `NAME = "value"`, `"value"`, `'value'`, `Bearer value`, stray whitespace."""
+    v = str(value or "").strip()
+    m = re.match(r"^" + re.escape(name) + r"\s*=\s*(.*)$", v)
+    if m:
+        v = m.group(1).strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1].strip()
+    if v.lower().startswith("bearer "):
+        v = v[7:].strip()
+    return v
+
+
 def _cfg(name: str, default: str = "") -> str:
     """Read a config value from env → Streamlit secrets → .streamlit/secrets.toml."""
-    v = (os.environ.get(name, "") or "").strip()
+    v = _clean(name, os.environ.get(name, ""))
     if v:
         return v
     try:
         import streamlit as st
         if name in st.secrets:
-            return str(st.secrets[name]).strip()
+            return _clean(name, st.secrets[name])
     except Exception:
         pass
     try:
