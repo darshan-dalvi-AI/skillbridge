@@ -1,0 +1,6 @@
+# Lean dependency set for the API container (the Streamlit UI uses requirements.txt)
+fastapi>=0.110.0
+uvicorn>=0.29.0
+requests>=2.31.0
+numpy>=1.26
+psycopg[binary]>=3.1

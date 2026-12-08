@@ -1,0 +1,20 @@
+# Local run of the SkillBridge API v2:   docker compose up --build
+# Then open http://localhost:8000/docs
+# Put OPENROUTER_API_KEY=... (and optionally DATABASE_URL=...) in a .env file next to this one.
+services:
+  api:
+    build: .
+    image: skillbridge-api:2.0
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      RAG_AUTOBUILD: "1"          # build the dense index at boot if it's missing
+    volumes:
+      - rag-index:/app/rag/index  # keep the built index across container restarts
+    restart: unless-stopped
+
+volumes:
+  rag-index:

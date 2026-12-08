@@ -15,3 +15,7 @@ venv/
 _*.pdf
 _*.txt
 *.bak
+.pytest_cache/
+
+# RAG dense-index temp files (the finished rag/index/kb_embeddings.json IS committed)
+rag/index/*.tmp

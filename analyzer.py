@@ -14,7 +14,6 @@ No AI here — this module is pure, testable Python. The AI part
 import re
 from functools import lru_cache
 
-import pdfplumber
 from roles_data import (
     MASTER_SKILLS, SKILL_ALIASES, ROLE_REQUIREMENTS,
     SKILL_HOURS, DEFAULT_SKILL_HOURS,
@@ -27,6 +26,7 @@ def extract_text_from_pdf(pdf_file) -> str:
     """Read all text from an uploaded PDF file object."""
     text = ""
     try:
+        import pdfplumber            # lazy: the API never parses PDFs, so it doesn't need this dep
         with pdfplumber.open(pdf_file) as pdf:
             for page in pdf.pages:
                 page_text = page.extract_text()

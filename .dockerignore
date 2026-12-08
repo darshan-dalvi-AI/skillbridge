@@ -1,0 +1,26 @@
+# --- never bake secrets or local data into the image ---
+.streamlit/
+.env
+*.env
+*.db
+user_data.json
+
+# --- VCS, caches, local tooling ---
+.git
+.github
+**/__pycache__
+**/*.pyc
+.pytest_cache
+venv/
+.venv/
+rag/index/*.tmp
+
+# --- not needed by the API (Streamlit UI, docs, Windows helpers, tests) ---
+tests/
+docs/
+pdf_reader/
+*.bat
+*.md
+*.png
+*.html
+Procfile

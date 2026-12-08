@@ -9,26 +9,71 @@ as the old local auth.py). On register/login the server issues a random bearer
 token; protected endpoints require `Authorization: Bearer <token>` matching the
 user_id in the path.
 
+v2.0 adds the /v1 RAG engine (backend/rag_routes.py): hybrid BM25 + dense retrieval
+over a 585-document career knowledge base, grounded answers with citations, real-link
+learning roadmaps, role recommendation and an on-server retrieval evaluation.
+
 Run:  uvicorn backend.main:app --port 8000   (from the skillgap folder)
+Docs: http://127.0.0.1:8000/docs
 """
 
 import hashlib
+import os
 import secrets
+import threading
+from contextlib import asynccontextmanager
 from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Header, Depends
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend import database as db
+from backend.rag_routes import router as rag_router
 
 _ITERATIONS = 200_000
+API_VERSION = "2.0"
 
-app = FastAPI(title="SkillBridge API", version="1.0")
+
+def _warm_rag():
+    """Build BM25 + load (or start building) the dense index without blocking boot."""
+    try:
+        from rag.service import get_service
+        get_service()
+    except Exception as e:                 # never let RAG warm-up take the API down
+        print(f"[rag] warm-up failed: {e}")
 
 
-@app.on_event("startup")
-def _startup():
+@asynccontextmanager
+async def lifespan(_app):
     db.init_db()
+    threading.Thread(target=_warm_rag, name="rag-warmup", daemon=True).start()
+    yield
+
+
+app = FastAPI(
+    title="SkillBridge API",
+    version=API_VERSION,
+    lifespan=lifespan,
+    description=(
+        "**SkillBridge** — AI career guidance and skill-gap analysis for engineering, "
+        "commerce and pharma students in India.\n\n"
+        "* **RAG** (`/v1/search`, `/v1/ask`, `/v1/roadmap`): hybrid BM25 + dense retrieval "
+        "(Reciprocal Rank Fusion) over a 585-document knowledge base of 121 roles, 455 skills "
+        "and 9 branches; answers are grounded, cited and link-guarded.\n"
+        "* **Analysis** (`/v1/analyze`, `/v1/skills/extract`, `/v1/roles/recommend`).\n"
+        "* **Evaluation** (`/v1/eval`): Recall@k / MRR / nDCG for bm25 vs dense vs hybrid.\n"
+        "* **Accounts** (`/register`, `/login`, `/profile`, …): persistence for the web app.\n"
+    ),
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()],
+    allow_methods=["GET", "POST", "PUT"],
+    allow_headers=["*"],
+)
+app.include_router(rag_router)
 
 
 # ----------------------------------------------------------------- security
@@ -98,9 +143,10 @@ class ChatIn(BaseModel):
 
 
 # ----------------------------------------------------------------- health
-@app.get("/")
+@app.get("/", tags=["meta"])
 def health():
-    return {"status": "ok", "service": "SkillBridge API", "version": "1.0"}
+    return {"status": "ok", "service": "SkillBridge API", "version": API_VERSION,
+            "docs": "/docs", "rag_status": "/v1/status"}
 
 
 # ----------------------------------------------------------------- auth

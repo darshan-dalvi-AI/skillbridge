@@ -28,7 +28,10 @@ git config user.name  "Darshan Dalvi"
 
 echo Staging files (secrets, *.db and local data stay ignored by .gitignore)...
 git add -A
-git commit -m "perf: cache Gemini client, lru_cache skill extraction, cache progress-tab backend reads"
+rem optional commit message as the first argument, otherwise a sensible default
+set "MSG=%~1"
+if "%MSG%"=="" set "MSG=feat(api): SkillBridge API v2 - FastAPI + hybrid RAG, Docker, retrieval eval harness"
+git commit -m "%MSG%"
 
 git branch -M main
 git remote remove origin 1>nul 2>nul

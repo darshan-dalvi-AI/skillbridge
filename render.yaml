@@ -1,49 +1,34 @@
-# render.yaml — Render Blueprint for SkillBridge (FastAPI backend + Streamlit frontend).
-# Deploy: Render dashboard -> New + -> Blueprint -> pick your GitHub repo, then fill the
-# secret env vars (marked `sync: false`) in the dashboard.
+# render.yaml — Render Blueprint for the Dockerised SkillBridge API v2 (FastAPI + RAG).
 #
-# Why the Streamlit frontend also lives here (added 2026-06-14): Streamlit Community
-# Cloud IGNORES server.enableXsrfProtection / enableCORS, which breaks st.file_uploader
-# on mobile ("AxiosError: Network Error"). On Render those settings ARE respected, so the
-# resume upload works on phones. The flags are passed on the start command below.
+# Deploy: Render dashboard -> New + -> Blueprint -> pick this GitHub repo -> Apply,
+#         then paste OPENROUTER_API_KEY (and optionally DATABASE_URL) when prompted.
+#
+# This blueprint deliberately defines ONLY the new Docker service, so applying it can't
+# duplicate the services that were created by hand:
+#   * skillbridge-api  (native Python, live at https://skillbridge-api-2vks.onrender.com)
+#       build: pip install -r requirements.txt
+#       start: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+#       env:   DATABASE_URL, OPENROUTER_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY
+#     It auto-deploys from GitHub, so it serves the same v2 code as the Docker service.
+#   * the old Streamlit "skillbridge-web" Render service was deleted (2026-06-14); the web
+#     app lives on Streamlit Community Cloud.
 services:
-  # ---------------- Backend: FastAPI REST API (data persistence) ----------------
   - type: web
-    name: skillbridge-api
-    runtime: python
+    name: skillbridge-rag-api
+    runtime: docker
     plan: free
-    buildCommand: "pip install -r requirements.txt"
-    startCommand: "uvicorn backend.main:app --host 0.0.0.0 --port $PORT"
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /
     envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.7"
-      - key: DATABASE_URL          # <- paste your Neon connection string in the dashboard
+      - key: OPENROUTER_API_KEY          # paste in the dashboard (never commit it)
         sync: false
-      - key: GEMINI_API_KEY
+      - key: DATABASE_URL                # optional — Neon Postgres; SQLite is used if blank
         sync: false
-      - key: ADZUNA_APP_ID
-        sync: false
-      - key: ADZUNA_APP_KEY
-        sync: false
-
-  # ---------------- Frontend: Streamlit app (the website users see) ----------------
-  - type: web
-    name: skillbridge-web
-    runtime: python
-    plan: free
-    buildCommand: "pip install -r requirements.txt"
-    # XSRF/CORS off here is what fixes mobile resume upload (Render honors these; Cloud did not).
-    startCommand: "streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true --server.enableCORS false --server.enableXsrfProtection false --browser.gatherUsageStats false"
-    healthCheckPath: /_stcore/health
-    envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.7"
-      - key: SKILLBRIDGE_API_URL        # frontend talks to the backend over HTTP
-        value: "https://skillbridge-api-2vks.onrender.com"
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: ADZUNA_APP_ID
-        sync: false
-      - key: ADZUNA_APP_KEY
-        sync: false
+      - key: OPENROUTER_MODEL
+        value: google/gemini-2.0-flash-001
+      - key: OPENROUTER_EMBED_MODEL
+        value: openai/text-embedding-3-small
+      - key: RAG_LLM_PER_MINUTE          # per-visitor cap on AI endpoints
+        value: "5"
+      - key: RAG_LLM_PER_DAY             # global daily cap (protects OpenRouter credits)
+        value: "300"
