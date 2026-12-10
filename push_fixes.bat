@@ -30,7 +30,7 @@ echo Staging files (secrets, *.db and local data stay ignored by .gitignore)...
 git add -A
 rem optional commit message as the first argument, otherwise a sensible default
 set "MSG=%~1"
-if "%MSG%"=="" set "MSG=feat(app): user-ready release - grounded AI mentor and roadmap with sources, onboarding, AI usage caps, account deletion, Google-account hardening, keep-alive fix"
+if "%MSG%"=="" set "MSG=fix(rag): show the sources an answer used even when the model skips [n] markers; firmer citation instruction for the mentor"
 git commit -m "%MSG%"
 
 git branch -M main

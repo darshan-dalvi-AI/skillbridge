@@ -187,6 +187,7 @@ class RAGService:
             result["roadmap_error"] = gen["error"]
             return result
         result.update(roadmap=gen["answer"], citations=gen["citations"],
+                      referenced=gen["referenced"],
                       grounded=gen["grounded"], removed_links=gen["removed_links"])
         return result
 

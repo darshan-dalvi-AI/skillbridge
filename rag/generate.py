@@ -34,7 +34,8 @@ MENTOR_SYSTEM = (
     "You are SkillBridge's friendly AI career mentor for engineering and commerce students in "
     "India. Numbered context sources from the SkillBridge knowledge base are provided. For "
     "anything about roles, required skills, salaries, study hours or learning resources, use the "
-    "sources and cite them like [2]. For general career advice the sources don't cover "
+    "sources and put the source number in square brackets right after each such fact, e.g. "
+    "'SQL takes about 40 hours [3]'. For general career advice the sources don't cover "
     "(interview tips, motivation, study habits) you may answer from general knowledge without a "
     "citation. Only use links that appear in the sources — never invent URLs. Be concise and "
     "encouraging: short paragraphs or bullet points."
@@ -88,6 +89,22 @@ def check_citations(text: str, n_sources: int):
     return valid, invalid
 
 
+def referenced_sources(text, sources, cited_ns=()):
+    """Sources the answer actually used: cited by [n], or whose link URL / title appears in
+    the text. Models sometimes drop the [n] markers but still quote a source's real link
+    or name it — this keeps those answers' provenance visible to the user."""
+    low = (text or "").lower()
+    out = []
+    for s in sources:
+        hit = s["n"] in cited_ns or any(c["url"].rstrip("/").lower() in low for c in s["links"])
+        title = (s.get("title") or "").lower()
+        if not hit and len(title) >= 3:
+            hit = re.search(r"(?<![a-z0-9])" + re.escape(title) + r"(?![a-z0-9])", low) is not None
+        if hit:
+            out.append(s)
+    return out
+
+
 def _finish(text, sources):
     allowed = [c["url"] for s in sources for c in s["links"]]
     text, removed = guard_links(text, allowed)
@@ -95,6 +112,7 @@ def _finish(text, sources):
     return {
         "answer": text,
         "citations": [s for s in sources if s["n"] in valid],
+        "referenced": referenced_sources(text, sources, set(valid)),
         "sources": sources,
         "grounded": bool(valid),
         "invalid_citations": invalid,

@@ -1224,7 +1224,8 @@ with tabs[2]:
                         if _rm.get("roadmap_error"):
                             err = _rm["roadmap_error"]
                         elif _rm.get("roadmap"):
-                            text, _srcs = _rm["roadmap"], _rm.get("citations") or []
+                            text = _rm["roadmap"]
+                            _srcs = _rm.get("referenced") or _rm.get("citations") or []
                     if _rag is None:     # engine failed to load: plain (ungrounded) prompt
                         prompt = (
                             "You are an expert career mentor for Indian students.\n"
@@ -1587,7 +1588,8 @@ with tabs[7]:
                     _ans = _rag.ask(q, role=target_role, skills=student_skills,
                                     history=_history, style="mentor", chat_fn=ai_chat)
                     err = _ans.get("error")
-                    text, _srcs = _ans.get("answer"), _ans.get("citations") or []
+                    text = _ans.get("answer")
+                    _srcs = _ans.get("referenced") or _ans.get("citations") or []
                 else:            # engine failed to load: plain prompt with the profile
                     ctx = ""
                     if result:

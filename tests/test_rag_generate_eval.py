@@ -75,3 +75,19 @@ def test_bm25_baseline_and_dense_skip(tmp_path):
     assert rep["modes"]["hybrid"]["skipped"] is True
     md = to_markdown(rep)
     assert "| bm25 |" in md and "skipped" in md
+
+
+def test_referenced_sources_without_citation_markers():
+    """An answer that drops [n] but quotes a source's real link or names it still
+    surfaces those sources (the app shows them under the answer)."""
+    from rag.generate import referenced_sources
+    sources = [
+        {"n": 1, "title": "SQL", "links": [{"title": "SQLBolt", "url": "https://sqlbolt.com/"}]},
+        {"n": 2, "title": "Data Analyst", "links": []},
+        {"n": 3, "title": "Tableau", "links": [{"title": "T", "url": "https://tableau.example/x"}]},
+        {"n": 4, "title": "Go", "links": []},
+    ]
+    text = "Learn it at [SQLBolt](https://sqlbolt.com/) — key for any data analyst. Going forward..."
+    got = [s["n"] for s in referenced_sources(text, sources)]
+    assert got == [1, 2]                          # link match + title match; 'Go' too short
+    assert [s["n"] for s in referenced_sources("x [3]", sources, {3})] == [3]
