@@ -75,7 +75,7 @@
       var buf=await f.arrayBuffer();
       var pdf=await pdfjsLib.getDocument({data:buf}).promise;
       var text="";
-      for(var i=1;i<=pdf.numPages;i++){ var page=await pdf.getPage(i); var c=await page.getTextContent(); text+=c.items.map(function(it){return it.str}).join(" ")+"\n"; }
+      for(var i=1;i<=pdf.numPages;i++){ var page=await pdf.getPage(i); var c=await page.getTextContent(); text+=c.items.map(function(it){return it.str+(it.hasEOL?"\n":" ")}).join("").replace(/[ \t]+\n/g,"\n")+"\n"; }
       text=text.trim();
       if(text.length<10){ ic.textContent="📄"; tx.textContent="Choose your resume PDF"; setStatus("This PDF has little selectable text (maybe a scan/image). Try “Paste Resume Text”.","err"); return; }
       setVal({name: f.name, text: text, n: Date.now()});

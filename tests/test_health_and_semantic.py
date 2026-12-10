@@ -96,6 +96,17 @@ def test_all_noise_text_returns_nothing():
     assert semantic._split_sentences("john@doe.com | +91 98765 43210") == []
 
 
+def test_pdf_style_single_line_keeps_project_content():
+    # the in-browser PDF reader used to join a whole page into ONE line, so the e-mail
+    # and the project text shared a chunk — the project text must survive
+    text = ("Test Student Resume Email: test.student@example.com github.com/teststudent "
+            "PROJECTS: Sales dashboard in Power BI analysing 50k rows")
+    chunks = semantic._split_sentences(text)
+    assert len(chunks) == 1
+    assert "Sales dashboard in Power BI" in chunks[0]
+    assert "@" not in chunks[0] and "github" not in chunks[0].lower()
+
+
 def test_one_sentence_contributes_at_most_per_chunk_max(tmp_path, monkeypatch):
     names = [f"Skill{i}" for i in range(8)]
     vecs = {n: semantic._normalize([1.0, 0.05 * i]) for i, n in enumerate(names)}

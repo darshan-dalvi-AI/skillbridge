@@ -91,9 +91,11 @@ _SENT_SPLIT = re.compile(r"(?<!\b[A-Z])[.!?](?=\s|$)|[\n\r;•|]+")
 # "EDUCATION: B.E. Computer Engineering" pulled in 12 engineering disciplines
 # (Industrial Engineering, Robotics, ...), an e-mail line added "Email Marketing" and a
 # "... Resume" header added "Testing". Such lines are skipped before embedding.
-_CONTACT_RE = re.compile(r"\S+@\S+\.\w+|https?://|www\.|linkedin|github\.com|"
+_CONTACT_RE = re.compile(r"\S*(?:@\S+\.\w+|https?://|www\.|linkedin\.com|github\.com)\S*|"
                          r"\+?\d[\d\s()-]{8,}\d", re.I)
-_HEADER_RE = re.compile(r"\b(resume|résumé|curriculum vitae|references available)\b", re.I)
+_HEADER_RE = re.compile(r"\b(resume|résumé|curriculum vitae|references available|phone|"
+                        r"mobile|e-?mail|address|contact)\b:?", re.I)
+_ALPHA_WORD = re.compile(r"[A-Za-z]")       # a "word" must contain a letter (not "-", "|")
 _EDU_RE = re.compile(r"\b(education|bachelor|master of|degree|diploma|university|college|"
                      r"institute of|cgpa|sgpa|gpa|percentage|hsc|ssc|high school|"
                      r"senior secondary|class (?:x|xii|10th|12th))\b", re.I)
@@ -101,9 +103,23 @@ _DEGREE_RE = re.compile(r"\b(B\.\s?E\b|B\.?\s?Tech|M\.?\s?Tech|B\.?\s?Sc|M\.?\s?
                         r"MBA|B\.?\s?Com|Ph\.?\s?D)")
 
 
+def _strip_noise(s: str) -> str:
+    """Remove contact details (e-mail, URLs, phone numbers) and header words, keeping
+    the rest — PDF text often puts an e-mail on the same line as real content."""
+    s = _CONTACT_RE.sub(" ", s or "")
+    s = _HEADER_RE.sub(" ", s)
+    return " ".join(s.split())
+
+
+def _alpha_words(s: str) -> int:
+    return sum(1 for w in s.split() if _ALPHA_WORD.search(w))
+
+
 def _is_noise_line(s: str) -> bool:
-    """Contact details, résumé headers and short education lines carry no skill signal."""
-    if _CONTACT_RE.search(s) or _HEADER_RE.search(s):
+    """Short education / degree lines, and short all-Capitalised lines (a name like
+    "Darshan Y Dalvi" or a section title), carry no skill signal (after _strip_noise)."""
+    words = [w for w in s.split() if _ALPHA_WORD.search(w)]
+    if 0 < len(words) <= 4 and all(w.lstrip("([\"'")[:1].isupper() for w in words):
         return True
     return len(s.split()) <= 14 and bool(_EDU_RE.search(s) or _DEGREE_RE.search(s))
 
@@ -111,12 +127,12 @@ def _is_noise_line(s: str) -> bool:
 def _split_sentences(text: str):
     """Split a résumé into de-duplicated sentence-ish chunks (capped), so a skill
     can match the ONE line that implies it instead of the whole diluted document.
-    Contact / header / education lines are dropped (see _is_noise_line)."""
-    parts = [p.strip() for p in _SENT_SPLIT.split(text or "") if p and p.strip()]
-    sents = [p for p in parts if len(p.split()) >= MIN_WORDS and not _is_noise_line(p)]
+    Contact details/headers are stripped and education lines dropped first."""
+    parts = [_strip_noise(p) for p in _SENT_SPLIT.split(text or "") if p and p.strip()]
+    sents = [p for p in parts if _alpha_words(p) >= MIN_WORDS and not _is_noise_line(p)]
     if not sents:
-        whole = (text or "").strip()
-        return [whole] if whole and not _is_noise_line(whole) else []
+        whole = _strip_noise(text)
+        return [whole] if _alpha_words(whole) and not _is_noise_line(whole) else []
     seen, out = set(), []
     for s in sents:
         k = s.lower()
