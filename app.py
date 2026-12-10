@@ -727,11 +727,20 @@ with st.sidebar:
                           "(embeddings / RAG). Turn off for pure keyword matching."):
             _inferred, _sem_meta = cached_semantic_skills(_sem_text, tuple(base_skills))
             if _inferred:
-                # let the user untick anything wrongly inferred (accept/reject)
+                # only confident inferences are pre-ticked; weaker ones are suggestions the
+                # user must tick themselves, so a wrong guess never changes the score silently
+                _scores = (_sem_meta or {}).get("scores") or {}
+                _strong = [s for s in _inferred
+                           if _scores.get(s, 0) >= semantic.STRONG_THRESHOLD]
+                _maybe = [s for s in _inferred if s not in _strong]
                 _acc_key = "sem_acc_" + hashlib.md5(_sem_text.encode("utf-8")).hexdigest()[:8]
-                st.caption("🧠 Inferred from your résumé — untick any you don't actually have:")
-                _sem_added = st.multiselect("Inferred skills", _inferred, default=_inferred,
+                st.caption("🧠 Your résumé implies these too — untick any you don't have, "
+                           "or add more from the list:")
+                _sem_added = st.multiselect("Inferred skills", _inferred, default=_strong,
                                             key=_acc_key, label_visibility="collapsed")
+                if _maybe:
+                    st.caption("Possibly also (not added unless you pick them): "
+                               + ", ".join(_maybe))
                 if _sem_added:
                     base_skills = sorted(set(base_skills) | set(_sem_added))
     ss["semantic_added"] = _sem_added
@@ -1469,7 +1478,9 @@ with tabs[6]:
             note = ""
             # semantic: also catch skills THIS JD implies but doesn't name explicitly
             if semantic.index_exists():
-                _jd_inf, _ = cached_semantic_skills(jd_text, tuple(jd_skills))
+                _jd_inf, _jd_meta = cached_semantic_skills(jd_text, tuple(jd_skills))
+                _jd_sc = (_jd_meta or {}).get("scores") or {}
+                _jd_inf = [s for s in _jd_inf if _jd_sc.get(s, 0) >= semantic.STRONG_THRESHOLD]
                 if _jd_inf:
                     jd_skills = sorted(set(jd_skills) | set(_jd_inf))
                     _sset = set(student_skills)
@@ -1555,7 +1566,9 @@ with tabs[7]:
                 'skills or career — it remembers the conversation.</div>',
                 unsafe_allow_html=True)
     st.caption(f"Answers use SkillBridge's knowledge base of {len(ROLE_REQUIREMENTS)} roles "
-               "and their skills, hours and free courses — with numbered sources you can open.")
+               "and their skills, hours and free courses — with numbered sources you can open. "
+               "AI can still make mistakes: double-check important details, and treat salary "
+               "figures as indicative estimates.")
     _starter = None
     if not ss.chat:
         _starters = [f"Which skill should I learn first for {target_role}?",

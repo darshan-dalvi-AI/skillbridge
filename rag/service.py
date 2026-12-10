@@ -227,7 +227,10 @@ class RAGService:
                 import semantic as sem
                 added, meta = sem.infer_skills(text, kw)
                 out.update(semantic=added, semantic_status=meta.get("source"),
-                           semantic_error=meta.get("error"))
+                           semantic_error=meta.get("error"),
+                           semantic_scores=meta.get("scores") or {},
+                           semantic_strong=[s for s in added if (meta.get("scores") or {})
+                                            .get(s, 0) >= sem.STRONG_THRESHOLD])
             except Exception as e:
                 out.update(semantic_status="error", semantic_error=str(e)[:200])
         out["skills"] = sorted(set(kw) | set(out["semantic"]))

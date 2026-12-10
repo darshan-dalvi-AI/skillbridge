@@ -16,7 +16,7 @@ import time
 from collections import defaultdict, deque
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from rag.service import get_service
@@ -148,6 +148,26 @@ class RecommendIn(BaseModel):
 @router.get("/status", tags=["meta"], summary="Knowledge base, index and model status")
 def status():
     return get_service().status()
+
+
+_ai_health = {"t": 0.0, "out": None, "lock": threading.Lock()}
+AI_HEALTH_TTL = 600          # seconds; a 5-minute uptime monitor hits OpenRouter ~6x/hour
+
+
+@router.api_route("/health/ai", methods=["GET", "HEAD"], tags=["meta"],
+                  summary="Can the AI features run? 200 ok / 503 no key, bad key or low credits")
+def ai_health(response: Response):
+    """For an uptime monitor: returns 503 when the OpenRouter key is missing or rejected,
+    or the balance is below AI_CREDIT_ALERT_USD — so the owner gets an e-mail before users
+    see "AI temporarily unavailable". Never returns the key or any amounts."""
+    import llm
+    with _ai_health["lock"]:
+        if _ai_health["out"] is None or time.time() - _ai_health["t"] > AI_HEALTH_TTL:
+            _ai_health.update(t=time.time(), out=llm.credit_status())
+        status_ = _ai_health["out"]["status"]
+    if status_ in ("no_key", "invalid_key", "low_credits"):
+        response.status_code = 503
+    return {"ai": status_}
 
 
 _eval_cache = {}

@@ -77,3 +77,9 @@ def test_login_is_rate_limited_per_username(client):
     assert codes[0] == 401 and codes[-1] == 429
     # another username is not affected by asha's lockout
     assert client.post("/login", json={"username": "someone", "password": "x"}).status_code == 404
+
+
+def test_health_answers_head_for_uptime_monitors():
+    c = TestClient(main.app)
+    assert c.head("/").status_code == 200          # UptimeRobot free plan uses HEAD
+    assert c.get("/").json()["status"] == "ok"

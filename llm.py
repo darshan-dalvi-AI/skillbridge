@@ -188,3 +188,46 @@ def embed(texts, model: str = None, timeout: int = 60):
                     continue
                 break
     return None, None, last
+
+
+# ---------------------------------------------------------------- health (credits)
+def credit_status(timeout: int = 15) -> dict:
+    """Can the AI features run? Returns {"status": ...} only — never amounts or the key:
+        ok           key works and balance is above AI_CREDIT_ALERT_USD (default 0.5)
+        no_key       no OpenRouter key configured
+        invalid_key  OpenRouter rejects the key (401/403)
+        low_credits  balance (or the key's own limit) is below the alert level
+        unknown      OpenRouter unreachable / unexpected reply (not treated as down)
+    Used by /v1/health/ai so an uptime monitor can e-mail the owner BEFORE users
+    start seeing "AI temporarily unavailable"."""
+    key = get_key()
+    if not key:
+        return {"status": "no_key"}
+    try:
+        alert = float(_cfg("AI_CREDIT_ALERT_USD", "0.5") or 0.5)
+    except ValueError:
+        alert = 0.5
+    try:
+        r = requests.get(f"{BASE_URL}/key", headers=_headers(key), timeout=timeout)
+    except Exception:
+        return {"status": "unknown"}
+    if r.status_code in (401, 403):
+        return {"status": "invalid_key"}
+    if r.status_code != 200:
+        return {"status": "unknown"}
+    try:
+        info = (r.json() or {}).get("data") or {}
+        remaining = info.get("limit_remaining")
+        if remaining is not None and float(remaining) < alert:
+            return {"status": "low_credits"}
+    except (ValueError, TypeError):
+        pass
+    try:
+        c = requests.get(f"{BASE_URL}/credits", headers=_headers(key), timeout=timeout)
+        if c.status_code == 200:
+            d = (c.json() or {}).get("data") or {}
+            if float(d.get("total_credits", 0)) - float(d.get("total_usage", 0)) < alert:
+                return {"status": "low_credits"}
+    except Exception:
+        pass                      # balance unknown -> the key itself works, call it ok
+    return {"status": "ok"}

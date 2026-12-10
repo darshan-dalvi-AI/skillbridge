@@ -41,6 +41,10 @@ FAISS_LABELS_PATH = os.path.join(_HERE, "skill_faiss_labels.json")
 # classify images") without much noise. Raise it if you see skills that aren't implied.
 SEMANTIC_THRESHOLD = 0.35
 MAX_SEMANTIC = 12          # cap on inferred skills added per résumé
+PER_CHUNK_MAX = 3          # cap on inferred skills any ONE sentence may contribute
+# Inferences at/above this are pre-ticked in the app (and used for JD matching);
+# weaker ones are only offered as suggestions the user must tick themselves.
+STRONG_THRESHOLD = float(os.environ.get("SEMANTIC_STRONG", "0.45"))
 MAX_SENTENCES = 40         # cap sentences embedded per résumé (bounds cost/latency)
 MIN_WORDS = 3              # ignore very short fragments when splitting
 
@@ -79,17 +83,38 @@ def _dot(a, b):
     return sum(x * y for x, y in zip(a, b))
 
 
-_SENT_SPLIT = re.compile(r"[.!?\n\r;•|]+")
+_SENT_SPLIT = re.compile(r"(?<!\b[A-Z])[.!?](?=\s|$)|[\n\r;•|]+")
+
+# Lines that never imply a skill but embed close to many skills. Live test: the line
+# "EDUCATION: B.E. Computer Engineering" pulled in 12 engineering disciplines
+# (Industrial Engineering, Robotics, ...), an e-mail line added "Email Marketing" and a
+# "... Resume" header added "Testing". Such lines are skipped before embedding.
+_CONTACT_RE = re.compile(r"\S+@\S+\.\w+|https?://|www\.|linkedin|github\.com|"
+                         r"\+?\d[\d\s()-]{8,}\d", re.I)
+_HEADER_RE = re.compile(r"\b(resume|résumé|curriculum vitae|references available)\b", re.I)
+_EDU_RE = re.compile(r"\b(education|bachelor|master of|degree|diploma|university|college|"
+                     r"institute of|cgpa|sgpa|gpa|percentage|hsc|ssc|high school|"
+                     r"senior secondary|class (?:x|xii|10th|12th))\b", re.I)
+_DEGREE_RE = re.compile(r"\b(B\.\s?E\b|B\.?\s?Tech|M\.?\s?Tech|B\.?\s?Sc|M\.?\s?Sc|BCA|MCA|"
+                        r"MBA|B\.?\s?Com|Ph\.?\s?D)")
+
+
+def _is_noise_line(s: str) -> bool:
+    """Contact details, résumé headers and short education lines carry no skill signal."""
+    if _CONTACT_RE.search(s) or _HEADER_RE.search(s):
+        return True
+    return len(s.split()) <= 14 and bool(_EDU_RE.search(s) or _DEGREE_RE.search(s))
 
 
 def _split_sentences(text: str):
     """Split a résumé into de-duplicated sentence-ish chunks (capped), so a skill
-    can match the ONE line that implies it instead of the whole diluted document."""
-    parts = [p.strip() for p in _SENT_SPLIT.split(text or "")]
-    sents = [p for p in parts if len(p.split()) >= MIN_WORDS]
+    can match the ONE line that implies it instead of the whole diluted document.
+    Contact / header / education lines are dropped (see _is_noise_line)."""
+    parts = [p.strip() for p in _SENT_SPLIT.split(text or "") if p and p.strip()]
+    sents = [p for p in parts if len(p.split()) >= MIN_WORDS and not _is_noise_line(p)]
     if not sents:
         whole = (text or "").strip()
-        return [whole] if whole else []
+        return [whole] if whole and not _is_noise_line(whole) else []
     seen, out = set(), []
     for s in sents:
         k = s.lower()
@@ -188,6 +213,18 @@ def _bruteforce_scores(chunk_vecs, idx, already):
     return scores
 
 
+def _chunk_candidates(chunk_vecs, idx, already, threshold):
+    """Per sentence: [(skill, sim), ...] at/above threshold, best first."""
+    items = [(s, v) for s, v in idx["vectors"].items() if s not in already]
+    rows = []
+    for cv in chunk_vecs:
+        row = [(s, _dot(cv, sv)) for s, sv in items if len(sv) == len(cv)]
+        row = [r for r in row if r[1] >= threshold]
+        row.sort(key=lambda x: x[1], reverse=True)
+        rows.append(row)
+    return rows
+
+
 def _score_skills(chunk_vecs, idx, already):
     """Score every candidate skill by best similarity to any sentence. Uses FAISS
     when explicitly enabled, else pure-Python; FAISS errors fall back silently."""
@@ -225,8 +262,18 @@ def infer_skills(resume_text: str, already_found, api_key=None,
         return [], {"source": "error", "error": err}
 
     already = set(already_found or [])
-    scores, backend = _score_skills(cvecs, idx, already)
-    accepted = [(s, v) for s, v in scores.items() if v >= threshold]
+    if _faiss_enabled():
+        scores, backend = _score_skills(cvecs, idx, already)
+        accepted = [(s, v) for s, v in scores.items() if v >= threshold]
+    else:
+        # each sentence may contribute at most PER_CHUNK_MAX skills — one vague line
+        # can no longer flood the result with a dozen loosely related skills
+        backend, best = "bruteforce", {}
+        for row in _chunk_candidates(cvecs, idx, already, threshold):
+            for s, v in row[:PER_CHUNK_MAX]:
+                if v > best.get(s, 0.0):
+                    best[s] = v
+        accepted = list(best.items())
     accepted.sort(key=lambda x: x[1], reverse=True)
     accepted = accepted[:max_add]
     return ([s for s, _ in accepted],
