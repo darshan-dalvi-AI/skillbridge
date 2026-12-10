@@ -233,7 +233,9 @@ class RAGService:
                                             .get(s, 0) >= sem.STRONG_THRESHOLD])
             except Exception as e:
                 out.update(semantic_status="error", semantic_error=str(e)[:200])
-        out["skills"] = sorted(set(kw) | set(out["semantic"]))
+        # only high-confidence inferences join "skills"; the rest stay in "semantic" as
+        # suggestions (embedding scores alone are not a reliable yes/no — see semantic.py)
+        out["skills"] = sorted(set(kw) | set(out.get("semantic_strong") or []))
         return out
 
     def analyze(self, skills, role: str, hours_per_week: int = 10) -> dict:

@@ -41,7 +41,16 @@ def _fake_get(key_code=200, key_data=None, credits=None):
 def test_credit_status(monkeypatch, key_code, key_data, credits, expected):
     monkeypatch.setattr(llm, "get_key", lambda: "sk-or-v1-test1234567890")
     monkeypatch.setattr(llm.requests, "get", _fake_get(key_code, key_data, credits))
-    assert llm.credit_status() == {"status": expected}
+    out = llm.credit_status()
+    assert out["status"] == expected
+    assert set(out) <= {"status", "check"}                     # never amounts
+
+
+def test_credit_status_ignores_malformed_balance(monkeypatch):
+    monkeypatch.setattr(llm, "get_key", lambda: "sk-or-v1-test1234567890")
+    monkeypatch.setattr(llm.requests, "get",
+                        _fake_get(200, {"limit_remaining": None}, {"unexpected": 1}))
+    assert llm.credit_status() == {"status": "ok"}
 
 
 def test_credit_status_no_key(monkeypatch):

@@ -164,10 +164,11 @@ def ai_health(response: Response):
     with _ai_health["lock"]:
         if _ai_health["out"] is None or time.time() - _ai_health["t"] > AI_HEALTH_TTL:
             _ai_health.update(t=time.time(), out=llm.credit_status())
-        status_ = _ai_health["out"]["status"]
-    if status_ in ("no_key", "invalid_key", "low_credits"):
+        out = dict(_ai_health["out"])
+    if out["status"] in ("no_key", "invalid_key", "low_credits"):
         response.status_code = 503
-    return {"ai": status_}
+    # "check" says WHICH limit is low (key_limit / account_balance) — never the amounts
+    return {"ai": out["status"], **({"check": out["check"]} if out.get("check") else {})}
 
 
 _eval_cache = {}

@@ -42,9 +42,11 @@ FAISS_LABELS_PATH = os.path.join(_HERE, "skill_faiss_labels.json")
 SEMANTIC_THRESHOLD = 0.35
 MAX_SEMANTIC = 12          # cap on inferred skills added per résumé
 PER_CHUNK_MAX = 3          # cap on inferred skills any ONE sentence may contribute
-# Inferences at/above this are pre-ticked in the app (and used for JD matching);
-# weaker ones are only offered as suggestions the user must tick themselves.
-STRONG_THRESHOLD = float(os.environ.get("SEMANTIC_STRONG", "0.45"))
+# Reported by the API as "semantic_strong". NOTE: live tests (Dec 2026) showed cosine
+# scores do NOT reliably separate right from wrong inferences (Tableau 0.42 from a
+# Power BI line vs Deep Learning 0.36 from a CNN line), so the app never auto-adds
+# inferred skills — it offers them as suggestions the user picks.
+STRONG_THRESHOLD = float(os.environ.get("SEMANTIC_STRONG", "0.5"))
 MAX_SENTENCES = 40         # cap sentences embedded per résumé (bounds cost/latency)
 MIN_WORDS = 3              # ignore very short fragments when splitting
 

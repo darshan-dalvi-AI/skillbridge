@@ -219,15 +219,16 @@ def credit_status(timeout: int = 15) -> dict:
         info = (r.json() or {}).get("data") or {}
         remaining = info.get("limit_remaining")
         if remaining is not None and float(remaining) < alert:
-            return {"status": "low_credits"}
+            return {"status": "low_credits", "check": "key_limit"}
     except (ValueError, TypeError):
         pass
     try:
         c = requests.get(f"{BASE_URL}/credits", headers=_headers(key), timeout=timeout)
         if c.status_code == 200:
             d = (c.json() or {}).get("data") or {}
-            if float(d.get("total_credits", 0)) - float(d.get("total_usage", 0)) < alert:
-                return {"status": "low_credits"}
+            if "total_credits" in d and "total_usage" in d:   # judge only a real reply
+                if float(d["total_credits"]) - float(d["total_usage"]) < alert:
+                    return {"status": "low_credits", "check": "account_balance"}
     except Exception:
         pass                      # balance unknown -> the key itself works, call it ok
     return {"status": "ok"}

@@ -727,20 +727,16 @@ with st.sidebar:
                           "(embeddings / RAG). Turn off for pure keyword matching."):
             _inferred, _sem_meta = cached_semantic_skills(_sem_text, tuple(base_skills))
             if _inferred:
-                # only confident inferences are pre-ticked; weaker ones are suggestions the
-                # user must tick themselves, so a wrong guess never changes the score silently
-                _scores = (_sem_meta or {}).get("scores") or {}
-                _strong = [s for s in _inferred
-                           if _scores.get(s, 0) >= semantic.STRONG_THRESHOLD]
-                _maybe = [s for s in _inferred if s not in _strong]
+                # Suggestions only — nothing is added until the user picks it. Live tests
+                # showed embedding scores can't separate right from wrong guesses (e.g.
+                # "Tableau" scored higher from a Power BI line than "Deep Learning" did
+                # from a CNN line), so auto-adding them distorted the match score.
                 _acc_key = "sem_acc_" + hashlib.md5(_sem_text.encode("utf-8")).hexdigest()[:8]
-                st.caption("🧠 Your résumé implies these too — untick any you don't have, "
-                           "or add more from the list:")
-                _sem_added = st.multiselect("Inferred skills", _inferred, default=_strong,
-                                            key=_acc_key, label_visibility="collapsed")
-                if _maybe:
-                    st.caption("Possibly also (not added unless you pick them): "
-                               + ", ".join(_maybe))
+                st.caption("🧠 Your résumé also suggests: **" + ", ".join(_inferred)
+                           + "** — add only the ones you actually have:")
+                _sem_added = st.multiselect("Suggested skills", _inferred, default=[],
+                                            key=_acc_key, label_visibility="collapsed",
+                                            placeholder="Tap to add suggested skills")
                 if _sem_added:
                     base_skills = sorted(set(base_skills) | set(_sem_added))
     ss["semantic_added"] = _sem_added
@@ -1476,19 +1472,13 @@ with tabs[6]:
             jm = jd_match(student_skills, jd_text)
             jd_skills = jm["jd_skills"]
             note = ""
-            # semantic: also catch skills THIS JD implies but doesn't name explicitly
+            # semantic: skills THIS JD may imply but doesn't name — shown as a hint only,
+            # NOT counted in the match % (embedding guesses aren't reliable enough to
+            # decide what a real job requires; e.g. "dashboards" implied "Power BI")
+            _jd_hint = []
             if semantic.index_exists():
-                _jd_inf, _jd_meta = cached_semantic_skills(jd_text, tuple(jd_skills))
-                _jd_sc = (_jd_meta or {}).get("scores") or {}
-                _jd_inf = [s for s in _jd_inf if _jd_sc.get(s, 0) >= semantic.STRONG_THRESHOLD]
-                if _jd_inf:
-                    jd_skills = sorted(set(jd_skills) | set(_jd_inf))
-                    _sset = set(student_skills)
-                    _mt = [s for s in jd_skills if s in _sset]
-                    jm = {"jd_skills": jd_skills, "matched": _mt,
-                          "missing": [s for s in jd_skills if s not in _sset],
-                          "match_percent": round(len(_mt) / len(jd_skills) * 100)}
-                    note = "🧠 Included skills this job description implies (semantic match)."
+                _jd_inf, _ = cached_semantic_skills(jd_text, tuple(jd_skills))
+                _jd_hint = [s for s in _jd_inf if s not in set(jd_skills)][:8]
             # AI fallback: some JDs are prose / competency language with no plain skill
             # keywords. If the fast matcher finds nothing, let Gemini parse the JD.
             if not jd_skills:
@@ -1531,6 +1521,9 @@ with tabs[6]:
                 st.markdown('<div class="sec-label">❌ This job wants (you\'re missing)</div>',
                             unsafe_allow_html=True)
                 st.markdown(pills(jm["missing"], "pill-miss"), unsafe_allow_html=True)
+                if _jd_hint:
+                    st.caption("🧠 This job may also value (not counted above — it doesn't "
+                               "name them outright): " + ", ".join(_jd_hint))
                 if ss.auth_user:
                     api_client.save_jd(ss.session, target_role, jm["match_percent"],
                                        jm["matched"], jm["missing"], jd_text)
