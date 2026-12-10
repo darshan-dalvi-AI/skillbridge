@@ -30,7 +30,7 @@ echo Staging files (secrets, *.db and local data stay ignored by .gitignore)...
 git add -A
 rem optional commit message as the first argument, otherwise a sensible default
 set "MSG=%~1"
-if "%MSG%"=="" set "MSG=fix(semantic): inferred skills are suggestions the user picks (never auto-added); JD hints not counted; health/ai says which credit check failed"
+if "%MSG%"=="" set "MSG=fix(auth): add httpx so Google sign-in works (st.login returned 500: No module named httpx)"
 git commit -m "%MSG%"
 
 git branch -M main
