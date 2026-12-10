@@ -148,7 +148,9 @@ class ChatIn(BaseModel):
 
 
 # ----------------------------------------------------------------- health
-@app.get("/", tags=["meta"])
+# HEAD as well as GET: uptime monitors (UptimeRobot's free plan) check with HEAD, and a
+# GET-only route answers 405 — which shows the API as "down" even though it's fine.
+@app.api_route("/", methods=["GET", "HEAD"], tags=["meta"])
 def health():
     return {"status": "ok", "service": "SkillBridge API", "version": API_VERSION,
             "docs": "/docs", "rag_status": "/v1/status"}
