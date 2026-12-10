@@ -26,6 +26,20 @@ ANSWER_SYSTEM = (
     "in the sources. Be concise: short paragraphs or bullet points."
 )
 
+# Softer variant for the in-app chat mentor: facts about roles / skills / hours /
+# links must come from the sources (cited), but general career advice (interviews,
+# motivation, study habits) may come from general knowledge. The link guard still
+# strips any URL that isn't in the sources.
+MENTOR_SYSTEM = (
+    "You are SkillBridge's friendly AI career mentor for engineering and commerce students in "
+    "India. Numbered context sources from the SkillBridge knowledge base are provided. For "
+    "anything about roles, required skills, salaries, study hours or learning resources, use the "
+    "sources and cite them like [2]. For general career advice the sources don't cover "
+    "(interview tips, motivation, study habits) you may answer from general knowledge without a "
+    "citation. Only use links that appear in the sources — never invent URLs. Be concise and "
+    "encouraging: short paragraphs or bullet points."
+)
+
 ROADMAP_SYSTEM = (
     "You are SkillBridge's learning-path planner. Build the roadmap ONLY from the numbered skill "
     "sources: use their hour estimates and ONLY the links listed in them. Cite sources like [3]. "
@@ -88,16 +102,35 @@ def _finish(text, sources):
     }
 
 
-def grounded_answer(question, hits, profile_note="", chat_fn=None, temperature=0.3):
-    """Answer a question strictly from retrieved hits. Returns a dict, or {'error': ...}."""
+def format_history(history, max_turns=6, max_chars=400):
+    """Recent chat turns as plain text, so follow-up questions keep their context."""
+    lines = []
+    for m in list(history or [])[-max_turns:]:
+        content = " ".join(str(m.get("content") or "").split())
+        if content:
+            lines.append(f"{m.get('role', 'user')}: {content[:max_chars]}")
+    return "\n".join(lines)
+
+
+def grounded_answer(question, hits, profile_note="", chat_fn=None, temperature=0.3,
+                    history=None, system=None):
+    """Answer a question from retrieved hits. Returns a dict, or {'error': ...}.
+
+    `system` defaults to the strict ANSWER_SYSTEM (API); the app passes MENTOR_SYSTEM.
+    `history` is the recent conversation ([{role, content}, ...]) for follow-ups."""
     if not hits:
         return {"answer": "I couldn't find anything relevant in the SkillBridge knowledge base "
                           "for that question.", "citations": [], "sources": [],
                 "grounded": False, "invalid_citations": [], "removed_links": []}
     context, sources = format_context(hits)
+    system = system or ANSWER_SYSTEM
+    convo = format_history(history)
+    tail = ("Answer using only the sources, with [n] citations." if system == ANSWER_SYSTEM
+            else "Answer the question, citing the sources you use like [n].")
     prompt = (f"{profile_note}\n\nContext sources:\n{context}\n\n"
-              f"Question: {question}\n\nAnswer using only the sources, with [n] citations.")
-    text, err = (chat_fn or llm.chat)(prompt, system=ANSWER_SYSTEM, temperature=temperature)
+              + (f"Earlier conversation:\n{convo}\n\n" if convo else "")
+              + f"Question: {question}\n\n{tail}")
+    text, err = (chat_fn or llm.chat)(prompt, system=system, temperature=temperature)
     if err:
         return {"error": err}
     return _finish(text, sources)

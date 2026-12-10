@@ -109,3 +109,38 @@ def test_eval_endpoint_and_admin_guard():
     assert j["modes"]["bm25"]["summary"]["recall@5"] > 0.45
     assert "per_query" not in j["modes"]["bm25"]
     assert client.post("/v1/index/rebuild").status_code == 403
+
+
+def test_ask_pins_role_and_missing_core_skills(monkeypatch):
+    """The role's still-missing core skills are always in context, so their real course
+    links (e.g. SQL's) are available even when the question didn't retrieve them."""
+    from rag.service import get_service
+    monkeypatch.setattr(llm, "chat", _chat_ok)
+    expected = get_service().pinned_ids("Data Engineer", ["Python"])
+    assert expected[0] == "role:Data Engineer" and len(expected) >= 3
+    assert "skill:Python" not in expected                       # already known -> not pinned
+    j = client.post("/v1/ask", json={"question": "What should a data engineer learn?",
+                                     "role": "Data Engineer", "skills": ["Python"]}).json()
+    ids = [s["id"] for s in j["sources"]]
+    assert all(i in ids for i in expected)
+    assert any(l["url"].startswith("https://") for s in j["sources"] for l in s["links"])
+
+
+def test_mentor_style_and_history_reach_the_llm():
+    from rag.generate import ANSWER_SYSTEM, MENTOR_SYSTEM
+    from rag.service import get_service
+    seen = {}
+
+    def fake(prompt, system=None, temperature=0.3, **k):
+        seen.update(prompt=prompt, system=system)
+        return "Start with SQL [1].", None
+
+    history = [{"role": "user", "content": "What should I learn first?"},
+               {"role": "assistant", "content": "SQL first."}]
+    out = get_service().ask("and after that?", role="Data Analyst", skills=["Excel"],
+                            history=history, style="mentor", chat_fn=fake)
+    assert seen["system"] == MENTOR_SYSTEM
+    assert "Earlier conversation" in seen["prompt"] and "What should I learn first?" in seen["prompt"]
+    assert out["grounded"] and out["retrieval"]["pinned"]
+    get_service().ask("What is SQL?", chat_fn=fake)                 # API default stays strict
+    assert seen["system"] == ANSWER_SYSTEM and "Earlier conversation" not in seen["prompt"]

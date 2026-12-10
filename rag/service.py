@@ -19,7 +19,7 @@ import planner
 from roles_data import BRANCHES, ROLE_REQUIREMENTS, ROLE_SALARY_IN
 
 from . import kb
-from .generate import grounded_answer, grounded_roadmap
+from .generate import MENTOR_SYSTEM, grounded_answer, grounded_roadmap
 from .retrieval import BM25, DEFAULT_MODE, DenseIndex, Retriever
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -99,23 +99,50 @@ class RAGService:
                 "results": [_hit_out(h) for h in hits]}
 
     # ------------------------------------------------------------ grounded Q&A
+    PIN_CORE = 4    # how many of the role's still-missing core skills are always in context
+
+    def pinned_ids(self, role: str = None, skills=None) -> list:
+        """Docs always given to the LLM for a student's target role: the role itself plus
+        the first few core skills they still miss (role order). Retrieval alone can miss
+        them — e.g. "what should a data engineer learn?" retrieved Big Data but not SQL, so
+        the answer had no SQL course links. Pinning guarantees real links for the gaps."""
+        if not role or role not in ROLE_REQUIREMENTS:
+            return []
+        have = set(skills or [])
+        missing_core = [s for s in ROLE_REQUIREMENTS[role]["core"] if s not in have]
+        ids = [f"role:{role}"] + [f"skill:{s}" for s in missing_core[:self.PIN_CORE]]
+        return [i for i in ids if i in self.by_id]
+
     def ask(self, question: str, role: str = None, skills=None, k: int = 6,
-            mode: str = DEFAULT_MODE, chat_fn=None) -> dict:
-        query = f"{question} {role}" if role else question
+            mode: str = DEFAULT_MODE, chat_fn=None, history=None,
+            style: str = "strict") -> dict:
+        """Grounded answer. style="strict" (API default) answers only from the sources;
+        style="mentor" (the app's chat) may add general career advice, uncited.
+        `history` = recent chat turns [{role, content}] so follow-ups keep context."""
+        query = question
+        prev = [m.get("content", "") for m in (history or []) if m.get("role") == "user"]
+        if prev and len(question.split()) < 6:          # short follow-up: "and after that?"
+            query = f"{question} {prev[-1][:200]}"
+        if role:
+            query = f"{query} {role}"
         hits, used, note = self.retriever.search(query, k, mode)
-        rid = f"role:{role}" if role else None
-        if rid in self.by_id and all(h["id"] != rid for h in hits):   # pin the student's role
-            hits = [{"id": rid, "score": None, "doc": self.by_id[rid]}] + hits[:max(k - 1, 1)]
+        seen = {h["id"] for h in hits}
+        pins = [{"id": i, "score": None, "doc": self.by_id[i]}
+                for i in self.pinned_ids(role, skills) if i not in seen]
+        hits = ([p for p in pins if p["id"].startswith("role:")] + hits
+                + [p for p in pins if not p["id"].startswith("role:")])
         bits = []
         if role:
             bits.append(f"Target role: {role}.")
         if skills:
             bits.append(f"Skills the student already has: {', '.join(list(skills)[:40])}.")
         profile = ("Student profile — " + " ".join(bits)) if bits else ""
-        out = grounded_answer(question, hits, profile, chat_fn=chat_fn)
+        out = grounded_answer(question, hits, profile, chat_fn=chat_fn, history=history,
+                              system=MENTOR_SYSTEM if style == "mentor" else None)
         if "error" in out:
             return out
         out["retrieval"] = {"mode_used": used, "note": note,
+                            "pinned": [p["id"] for p in pins],
                             "hits": [{"id": h["id"], "title": h["doc"]["title"],
                                       "score": h["score"]} for h in hits]}
         return out

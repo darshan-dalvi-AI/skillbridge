@@ -29,7 +29,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend import database as db
-from backend.rag_routes import router as rag_router
+from backend.rag_routes import RateLimiter, router as rag_router
+
+# Brute-force guard, keyed by USERNAME (the Streamlit app calls from one shared IP, so a
+# per-IP limit would throttle every visitor together).
+login_limiter = RateLimiter("login", int(os.getenv("LOGIN_PER_MINUTE", "10")), 0)
 
 _ITERATIONS = 200_000
 API_VERSION = "2.0"
@@ -71,7 +75,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()],
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
 )
 app.include_router(rag_router)
@@ -158,8 +162,9 @@ def register(c: Creds):
         raise HTTPException(400, "Enter both a username and a password.")
     if len(username) < 3:
         raise HTTPException(400, "Username must be at least 3 characters.")
-    if len(c.password) < 4:
-        raise HTTPException(400, "Password must be at least 4 characters.")
+    if len(c.password) < 6:
+        raise HTTPException(400, "Password must be at least 6 characters.")
+    login_limiter.check(username)
     conn = db.get_conn()
     exists = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
     if exists:
@@ -184,6 +189,7 @@ def register(c: Creds):
 @app.post("/login")
 def login(c: Creds):
     username = _norm(c.username)
+    login_limiter.check(username)
     conn = db.get_conn()
     row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
     if not row:
@@ -329,6 +335,40 @@ def list_chats(user_id: int, user=Depends(require_user)):
     conn.close()
     return [{"sender": r["sender"], "content": r["content"], "role": r["role"],
              "created": r["created"]} for r in rows]
+
+
+# ----------------------------------------------------------------- account
+class PasswordIn(BaseModel):
+    password: str
+
+
+@app.put("/users/{user_id}/password")
+def change_password(user_id: int, body: PasswordIn, user=Depends(require_user)):
+    """Set a new password (bearer token required). Used by the web app to move Google
+    sign-in accounts off the old guessable derived password."""
+    if len(body.password or "") < 6:
+        raise HTTPException(400, "Password must be at least 6 characters.")
+    salt = secrets.token_hex(16)
+    conn = db.get_conn()
+    conn.execute("UPDATE users SET salt=?, pw_hash=? WHERE id=?",
+                 (salt, _hash(body.password, salt), user_id))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/users/{user_id}")
+def delete_account(user_id: int, user=Depends(require_user)):
+    """Permanently delete the account and everything stored for it (bearer token
+    required). Child rows are deleted explicitly — SQLite only cascades with the
+    foreign_keys pragma on."""
+    conn = db.get_conn()
+    for table in ("chats", "jd_matches", "progress_history", "analyses", "profiles"):
+        conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+    conn.execute("DELETE FROM users WHERE id=?", (user_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True, "deleted": True}
 
 
 # ----------------------------------------------------------------- export all

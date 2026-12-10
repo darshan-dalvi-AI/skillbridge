@@ -108,6 +108,32 @@ def is_api(session) -> bool:
     return bool(session) and session.get("mode") == "api" and session.get("user_id")
 
 
+def change_password(session, new_password) -> bool:
+    """Set a new password for the signed-in account (API only). True on success."""
+    if not is_api(session):
+        return False
+    try:
+        uid = session["user_id"]
+        r = requests.put(f"{API_URL}/users/{uid}/password", json={"password": new_password},
+                         headers=_headers(session), timeout=_TIMEOUT)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
+def delete_account(session) -> bool:
+    """Permanently delete the account and all its saved data (API only)."""
+    if not is_api(session):
+        return False
+    try:
+        uid = session["user_id"]
+        r = requests.delete(f"{API_URL}/users/{uid}", headers=_headers(session),
+                            timeout=_TIMEOUT)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
 # ----------------------------------------------------------------- saves (best effort)
 def save_profile(session, target_role, skills, resume_text=""):
     """PUT the profile (upsert). Returns True on success."""

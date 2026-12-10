@@ -37,7 +37,7 @@ evaluation harness, Docker packaging and a public deployment.
 |---|---|---|
 | GET | `/v1/status` | KB size, index state (dense model/dim/stale), available modes |
 | POST | `/v1/search` | Retrieve docs — `mode`: `hybrid` · `bm25` · `dense`; filter by `kinds` |
-| POST | `/v1/ask` | Grounded career Q&A with `[n]` citations (+ optional role/skills context) |
+| POST | `/v1/ask` | Grounded career Q&A with `[n]` citations (+ optional role/skills context — the role and its still-missing core skills are always pinned into the sources, so their real course links are available) |
 | POST | `/v1/roadmap` | Gap analysis + week-by-week plan + LLM roadmap using **only verified course links** |
 | POST | `/v1/roles/recommend` | Best-fit roles from résumé text/skills (coverage × semantic rank) |
 | POST | `/v1/skills/extract` | Keyword + embedding-inferred skills from text |
@@ -46,7 +46,12 @@ evaluation harness, Docker packaging and a public deployment.
 | GET | `/v1/eval` | Runs the retrieval evaluation on the server (cached 1 h) |
 | POST | `/v1/index/rebuild` | Admin-only (`X-Admin-Token`) dense-index rebuild |
 
-The original account/persistence endpoints (`/register`, `/login`, `/profile/{id}`, …) are unchanged.
+The account/persistence endpoints (`/register`, `/login`, `/profile/{id}`, …) are unchanged, plus
+`PUT /users/{id}/password` and `DELETE /users/{id}` (delete the account and all its data; bearer
+token required). `/login` and `/register` are rate-limited per username (`LOGIN_PER_MINUTE`, default 10).
+
+The Streamlit app uses this same engine in-process: the **AI Mentor** (`style="mentor"`, with chat
+history) and the **AI roadmap** show the knowledge-base sources they cite, with real course links.
 
 ```bash
 curl -X POST https://skillbridge-api-2vks.onrender.com/v1/search \

@@ -18,6 +18,7 @@ import streamlit as st
 import plotly.graph_objects as go
 import os
 import hashlib
+import hmac
 import streamlit.components.v1 as components
 
 from roles_data import (
@@ -332,6 +333,7 @@ _PLOTLY_CFG = {"displayModeBar": False}
 
 # ---------------------------------------------------------------- AI (OpenRouter)
 import time
+import threading
 import llm
 
 
@@ -342,32 +344,113 @@ def _ai_is_transient(err: str) -> bool:
                                 "deadline", "timeout", "429", "resource_exhausted"))
 
 
+# ---- AI usage caps (protect the shared OpenRouter credits from abuse/loops) ----
+# Per browser session: AI_SESSION_LIMIT calls per rolling hour. Whole app: AI_DAILY_LIMIT
+# calls per day. Both can be overridden in secrets / env without a code change.
+def _int_cfg(name, default):
+    try:
+        return int(llm._cfg(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+_AI_SESSION_LIMIT = _int_cfg("AI_SESSION_LIMIT", 40)
+_AI_DAILY_LIMIT = _int_cfg("AI_DAILY_LIMIT", 1500)
+
+
+@st.cache_resource(show_spinner=False)
+def _ai_daily_counter():
+    """One counter shared by every visitor of this app process."""
+    return {"day": None, "n": 0, "lock": threading.Lock()}
+
+
+def _ai_quota():
+    """Reserve one AI call. Returns None if allowed, else an error code."""
+    now = time.time()
+    recent = [t for t in ss.get("_ai_calls", []) if now - t < 3600]
+    if len(recent) >= _AI_SESSION_LIMIT:
+        ss["_ai_calls"] = recent
+        return "quota_session"
+    g = _ai_daily_counter()
+    with g["lock"]:
+        today = datetime.date.today().isoformat()
+        if g["day"] != today:
+            g["day"], g["n"] = today, 0
+        if g["n"] >= _AI_DAILY_LIMIT:
+            return "quota_daily"
+        g["n"] += 1
+    ss["_ai_calls"] = recent + [now]
+    return None
+
+
+def ai_chat(prompt: str, system: str = None, model: str = None, temperature: float = 0.7,
+            **kw):
+    """Every AI text call in the app goes through here: usage caps, then OpenRouter
+    (llm.chat retries and falls back across models). Returns (text, error)."""
+    blocked = _ai_quota()
+    if blocked:
+        return None, blocked
+    return llm.chat(prompt, system=system, model=model, temperature=temperature, **kw)
+
+
 def gemini_generate(prompt: str, model: str = None):
-    """Generate text for every AI feature. Routes through OpenRouter (llm.chat),
-    which retries and falls back across models. (Function name kept so the many
-    existing call-sites don't need to change.)"""
-    return llm.chat(prompt, model=model)
+    """Kept for the existing call-sites (name predates the OpenRouter switch)."""
+    return ai_chat(prompt, model=model)
+
+
+@st.cache_resource(show_spinner=False)
+def rag_engine():
+    """The same RAG engine the public API serves (knowledge base + dense/BM25 search +
+    grounded generation with citations and a link guard), loaded once per app process.
+    Never builds embeddings here (uses the committed index). None if it can't load."""
+    try:
+        from rag.service import RAGService
+        return RAGService(autobuild=False)
+    except Exception:
+        return None
+
+
+def render_sources(sources, key):
+    """Show the knowledge-base sources an AI answer cited, with their real course links."""
+    if not sources:
+        return
+    with st.expander(f"📚 Sources ({len(sources)}) — from the SkillBridge knowledge base"):
+        for s in sources:
+            kind = {"role": "role", "skill": "skill", "branch": "branch"}.get(s.get("kind"), "")
+            line = f"**[{s.get('n', '')}] {s.get('title', '')}** · _{kind}_"
+            links = s.get("links") or []
+            if links:
+                line += " — " + " · ".join(f"[{c['title']}]({c['url']})" for c in links[:3])
+            st.markdown(line)
 
 
 def show_ai_error(err: str):
+    """User-facing AI error. Visitors can't fix keys or credits, so those cases just
+    say the AI is unavailable (the owner sees the reason in the app logs)."""
     e = err or ""
     el = e.lower()
-    if err == "no_key":
-        st.info("**Add your OpenRouter API key** to use AI features "
-                "(`.streamlit/secrets.toml` → `OPENROUTER_API_KEY`).")
-    elif "402" in e or "payment" in el or "credit" in el:
-        st.warning("💳 Your OpenRouter account is out of credits. Add credits at "
-                   "openrouter.ai to re-enable the AI features.")
-    elif "401" in e or "invalid api key" in el:
-        st.error("🔑 The OpenRouter API key looks invalid — check `OPENROUTER_API_KEY` "
-                 "in your secrets.")
+    if e == "quota_session":
+        st.warning(f"⏳ You've used the AI {_AI_SESSION_LIMIT} times in the last hour — "
+                   "that's the per-visitor limit. Please try again a bit later. "
+                   "Everything else in SkillBridge still works.")
+    elif e == "quota_daily":
+        st.warning("⏳ SkillBridge's AI has reached today's usage limit. It resets "
+                   "tomorrow — the analysis, plans and courses still work.")
+    elif e == "no_key" or "402" in e or "payment" in el or "credit" in el \
+            or "401" in e or "invalid api key" in el or "403" in e:
+        print(f"[skillbridge] AI unavailable: {e[:200]}")        # visible in app logs
+        st.info("🤖 The AI features are temporarily unavailable. Everything else — "
+                "analysis, study plan, courses, JD match — works normally. "
+                "Please try the AI again later.")
     elif "429" in e or "rate limit" in el:
-        st.warning("⏳ Rate-limited right now. Please wait ~30 seconds and try again.")
+        st.warning("⏳ The AI is getting a lot of requests right now. Please wait "
+                   "~30 seconds and try again.")
     elif _ai_is_transient(e):
         st.warning("🌐 The AI model is busy right now. I already tried a backup model "
                    "automatically — wait a few seconds and try again. Your data is safe.")
     else:
-        st.error(f"Something went wrong: {err}")
+        print(f"[skillbridge] AI error: {e[:300]}")
+        st.error("Something went wrong with the AI request. Please try again.")
 
 
 def pills(skills, cls):
@@ -383,6 +466,10 @@ def _login_form():
     _u = st.text_input("Username", key="auth_u")
     _p = st.text_input("Password", type="password", key="auth_p")
     if st.button(_mode, key="auth_submit"):
+        if _mode == "Register" and "@" in (_u or ""):
+            st.error("Pick a username (not an email address). To use your email, "
+                     "choose **Sign in with Google** instead.")
+            return
         ok, msg, sess = (api_client.register(_u, _p) if _mode == "Register"
                          else api_client.authenticate(_u, _p))
         if ok:
@@ -397,7 +484,10 @@ def _login_form():
 def cached_live_skills(role):
     """Cache live job-market fetch per role (30 min) so Adzuna isn't hit on
     every rerun and the demo stays snappy."""
-    return fetch_live_skills(role)
+    ranked, meta = fetch_live_skills(role)
+    if meta.get("source") != "adzuna":       # logged once per cache miss (owner-only logs)
+        print(f"[skillbridge] live jobs unavailable for {role}: {meta}")
+    return ranked, meta
 
 
 @st.cache_data(ttl=3600, show_spinner="🧠 Inferring related skills…")
@@ -425,6 +515,46 @@ def cached_export(_session, key):
     return api_client.export_all(_session)
 
 
+# ------------------------------------------------------- GOOGLE -> BACKEND ACCOUNT
+# A Google-signed-in visitor gets a backend account whose password is derived from
+# their email. It used to be sha256(constant + email) — but the formula is in this
+# public repo, so anyone knowing an email could log in as that user. It's now an
+# HMAC keyed with a server-side secret (OAUTH_PEPPER, else [auth].cookie_secret);
+# accounts still on the old password are moved to the new one on their next sign-in.
+def _legacy_oauth_password(email: str) -> str:
+    return hashlib.sha256(("skbridge-oauth::" + email).encode()).hexdigest()[:24]
+
+
+def _oauth_password(email: str) -> str:
+    pepper = ""
+    try:
+        pepper = str(st.secrets.get("OAUTH_PEPPER", "") or "")
+        if not pepper and "auth" in st.secrets:
+            pepper = str(st.secrets["auth"].get("cookie_secret", "") or "")
+    except Exception:
+        pepper = ""
+    if not pepper:                      # local dev without secrets: keep old behaviour
+        return _legacy_oauth_password(email)
+    return hmac.new(pepper.encode(), ("skbridge-oauth::" + email).encode(),
+                    hashlib.sha256).hexdigest()[:32]
+
+
+def _google_backend_login(email: str):
+    """Log a Google user into (or create) their backend account. Returns (ok, session)."""
+    pw = _oauth_password(email)
+    ok, _m, sess = api_client.authenticate(email, pw)
+    if ok:
+        return True, sess
+    legacy = _legacy_oauth_password(email)
+    if legacy != pw:
+        ok, _m, sess = api_client.authenticate(email, legacy)
+        if ok:
+            api_client.change_password(sess, pw)    # rotate off the guessable password
+            return True, sess
+    ok, _m, sess = api_client.register(email, pw)
+    return ok, sess
+
+
 # ------------------------------------------------------- RESTORE ON REFRESH
 def _restore_profile_once():
     """On a fresh load, pull the signed-in user's saved profile back from the backend
@@ -440,10 +570,7 @@ def _restore_profile_once():
     if _gauth and _gu is not None and getattr(_gu, "is_logged_in", False) and not ss.auth_user:
         _em = (getattr(st.user, "email", "") or "").strip().lower()
         if _em:
-            _pw = hashlib.sha256(("skbridge-oauth::" + _em).encode()).hexdigest()[:24]
-            ok, _m, sess = api_client.authenticate(_em, _pw)
-            if not ok:
-                ok, _m, sess = api_client.register(_em, _pw)
+            ok, sess = _google_backend_login(_em)
             if ok:
                 ss.auth_user = sess["username"]; ss.session = sess
     if ss.auth_user and api_client.is_api(ss.session):
@@ -507,7 +634,15 @@ with st.sidebar:
         ss.chat = []
         ss.learned = []
         ss["_restored"] = True            # keep restore OFF so an in-session rerun can't re-load wiped data
-        st.toast("🧹 Cleared everything — fresh start.")
+        st.toast("Your account and all its saved data were deleted." if ss.pop("_acct_deleted", False)
+                 else "🧹 Cleared everything — fresh start.")
+    if ss.pop("_do_demo", False):          # "Try a sample profile" (set before the widgets exist)
+        ss["branch_sel"] = "Computer / IT"
+        ss["role_sel"] = "Data Analyst"
+        ss["skill_method"] = "✅ Select Skills Manually"
+        ss["manual_skills"] = [s for s in ("Python", "Excel", "Statistics")
+                               if s in MASTER_SKILLS]
+        st.toast("Loaded a sample profile — swap in your own skills anytime.")
 
     # Skills & role are instantiated FIRST so the login/logout reruns in the
     # account box below can never discard the user's selected skills.
@@ -629,8 +764,27 @@ with st.sidebar:
             st.rerun()
         st.caption("Clears your skills, résumé, analysis, AI-mentor chat and your "
                    "saved profile — a clean start.")
+        if ss.auth_user and api_client.is_api(ss.session):
+            st.markdown("<hr style='margin:8px 0;border:0;border-top:1px solid "
+                        "rgba(148,163,184,.25)'>", unsafe_allow_html=True)
+            _del_sure = st.checkbox("Yes, permanently delete my account", key="confirm_delete_acct")
+            if st.button("Delete my account & all saved data", icon=":material/delete:",
+                         use_container_width=True, disabled=not _del_sure, key="delete_acct_btn"):
+                if api_client.delete_account(ss.session):
+                    ss.auth_user = None
+                    ss.session = None
+                    ss["_do_clear_all"] = True
+                    ss["_acct_deleted"] = True
+                    if getattr(getattr(st, "user", None), "is_logged_in", False):
+                        st.logout()
+                    else:
+                        st.rerun()
+                else:
+                    st.error("Couldn't delete the account right now — please try again.")
+            st.caption("Removes your account, profile, résumé text, analyses, progress, "
+                       "JD matches and mentor chats from the SkillBridge server. Can't be undone.")
     st.caption("Built by Darshan Dalvi · Final-year B.E. Project\n\n"
-               "Python · NLP · Gemini · Streamlit · Plotly")
+               "Python · NLP · RAG · OpenRouter · Streamlit · Plotly")
 
     with top_box:
         st.markdown("### 👤 Account")
@@ -644,10 +798,7 @@ with st.sidebar:
         if _g_in:
             if not ss.auth_user:
                 _em = (getattr(st.user, "email", "") or "").strip().lower()
-                _pw = hashlib.sha256(("skbridge-oauth::" + _em).encode()).hexdigest()[:24]
-                ok, _m, sess = api_client.authenticate(_em, _pw)
-                if not ok:
-                    ok, _m, sess = api_client.register(_em, _pw)
+                ok, sess = _google_backend_login(_em) if _em else (False, None)
                 if ok:
                     ss.auth_user = sess["username"]; ss.session = sess
                     ss.learned = api_client.get_progress(sess, ss.auth_user).get("learned", [])
@@ -765,8 +916,11 @@ _BG3D = r"""<canvas id="sbbg"></canvas>
   [120,400,900,1600,2600].forEach(function(ms){setTimeout(onresize,ms);});
 })();
 </script>"""
-try:
-    components.html(_BG3D, height=0, scrolling=False)   # fixed full-page 3D backdrop
+try:            # fixed full-page 3D backdrop (st.iframe on new Streamlit; the old
+    if hasattr(st, "iframe"):     # components.html is deprecated and being removed)
+        st.iframe(_BG3D, height=1)
+    else:
+        components.html(_BG3D, height=0, scrolling=False)
 except Exception:
     pass
 # Real H1/H2 tags (same look — CSS targets the classes) so search engines see
@@ -797,8 +951,25 @@ tabs = st.tabs(["📊 Analyze", "🔴 Live Match", "🤖 Roadmap & Courses",
 # ============================================================ TAB 1: ANALYZE
 with tabs[0]:
     if not result:
-        st.info("👈 Add your skills in the sidebar (upload a resume or select manually) "
-                "to see your personalized analysis.")
+        st.markdown(
+            '<div class="glass" style="padding:18px 20px;border-radius:16px;'
+            'background:var(--glass-bg);border:1px solid var(--glass-border);margin:6px 0 12px">'
+            '<div style="font-weight:700;font-size:1.15rem;margin-bottom:8px">'
+            'Find out how job-ready you are — in under a minute</div>'
+            '<div style="line-height:1.75">'
+            '<b>1.</b> Pick your <b>branch</b> and the <b>role</b> you want (sidebar).<br>'
+            '<b>2.</b> Add your skills — <b>upload your résumé PDF</b> (read on your device, '
+            'nothing is uploaded), paste its text, or tick skills from a list.<br>'
+            '<b>3.</b> Get your <b>match score</b>, missing skills ranked by employer demand, '
+            'a week-by-week <b>study plan</b> with free courses, and an <b>AI mentor</b>.'
+            '</div><div style="margin-top:8px;color:var(--sub);font-size:.9rem">'
+            '📱 On a phone? Tap the <b>»</b> arrow at the top-left to open the sidebar.'
+            '</div></div>', unsafe_allow_html=True)
+        if st.button("⚡ Try it with a sample profile", key="demo_btn",
+                     help="Loads a sample Data Analyst profile (Python, Excel, Statistics) "
+                          "so you can explore every tab. Replace it with your own skills anytime."):
+            ss["_do_demo"] = True
+            st.rerun()
     else:
         c1, c2, c3 = st.columns([1, 1, 1])
         with c1:
@@ -959,9 +1130,8 @@ with tabs[1]:
                        f"{target_role} in India (Adzuna API).")
             suffix = " jobs"
         else:
-            st.warning("Showing the curated demand index (always-on fallback). Add a free "
-                       "Adzuna key (ADZUNA_APP_ID / ADZUNA_APP_KEY in secrets.toml) to match "
-                       "against REAL job postings.")
+            st.info("Live job ads couldn't be loaded right now, so this uses SkillBridge's "
+                    "curated demand index for this role instead. Try again later for live data.")
             suffix = "/100"
         lm = match_live(student_skills, ranked)
 
@@ -1041,25 +1211,40 @@ with tabs[2]:
                         unsafe_allow_html=True)
             st.selectbox("Roadmap language:", ["English", "Hindi", "Marathi"],
                          key="roadmap_lang")
+            st.caption("Built only from SkillBridge's course data — every link in it is a "
+                       "real, checked course (made-up links are removed automatically).")
             if st.button("✨ Generate / Regenerate Roadmap"):
-                prompt = (
-                    "You are an expert career mentor for Indian students.\n"
-                    f"A final-year engineering student wants to become a {target_role}.\n"
-                    f"They still need to learn: {', '.join(missing)}.\n\n"
-                    "Create a clear, motivating, step-by-step roadmap that:\n"
-                    "- Groups skills into a logical learning order (phases)\n"
-                    "- For each skill: what to learn, ONE free resource, a realistic time\n"
-                    "- Ends with 2 project ideas combining these skills\n"
-                    "Use headings and short bullets. Be encouraging.\n"
-                    f"Write the ENTIRE response in {ss.get('roadmap_lang', 'English')}.")
+                _lang = ss.get("roadmap_lang", "English")
+                _rag = rag_engine()
+                text, err, _srcs = None, None, []
                 with st.spinner("AI mentor is designing your roadmap…"):
-                    text, err = gemini_generate(prompt)
+                    if _rag is not None:
+                        _rm = _rag.roadmap(target_role, student_skills, hours_per_week=_hpw,
+                                           language=_lang, chat_fn=ai_chat)
+                        if _rm.get("roadmap_error"):
+                            err = _rm["roadmap_error"]
+                        elif _rm.get("roadmap"):
+                            text, _srcs = _rm["roadmap"], _rm.get("citations") or []
+                    if _rag is None:     # engine failed to load: plain (ungrounded) prompt
+                        prompt = (
+                            "You are an expert career mentor for Indian students.\n"
+                            f"A student wants to become a {target_role}.\n"
+                            f"They still need to learn: {', '.join(missing)}.\n\n"
+                            "Create a clear, motivating, step-by-step roadmap that:\n"
+                            "- Groups skills into a logical learning order (phases)\n"
+                            "- For each skill: what to learn and a realistic time\n"
+                            "- Ends with 2 project ideas combining these skills\n"
+                            "Use headings and short bullets. Be encouraging. Do not include URLs.\n"
+                            f"Write the ENTIRE response in {_lang}.")
+                        text, err = gemini_generate(prompt)
                 if err:
                     show_ai_error(err)
-                else:
+                elif text:
                     ss.roadmap_text = text
+                    ss["roadmap_sources"] = _srcs
             if ss.roadmap_text:
                 st.markdown(ss.roadmap_text)
+                render_sources(ss.get("roadmap_sources"), "roadmap")
 
             # Suggested projects
             st.markdown('<div class="sec-label">💡 Suggested portfolio projects</div>',
@@ -1368,36 +1553,66 @@ with tabs[7]:
     st.markdown('<div class="sec-label">💬 Ask your AI mentor about your roadmap, '
                 'skills or career — it remembers the conversation.</div>',
                 unsafe_allow_html=True)
-    for m in ss.chat:
+    st.caption(f"Answers use SkillBridge's knowledge base of {len(ROLE_REQUIREMENTS)} roles "
+               "and their skills, hours and free courses — with numbered sources you can open.")
+    _starter = None
+    if not ss.chat:
+        _starters = [f"Which skill should I learn first for {target_role}?",
+                     f"What salary can a fresher {target_role} expect in India?",
+                     "Suggest a portfolio project that covers my gaps."]
+        _sc = st.columns(len(_starters))
+        for _i, _sq in enumerate(_starters):
+            if _sc[_i].button(_sq, key=f"mentor_starter_{_i}", use_container_width=True):
+                _starter = _sq
+    for _mi, m in enumerate(ss.chat):
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
-    q = st.chat_input("e.g. Which skill should I learn first? How do I start with LangChain?")
+            if m["role"] == "assistant":
+                render_sources(m.get("sources"), f"chat_{_mi}")
+    q = st.chat_input("e.g. Which skill should I learn first? How do I start with LangChain?") \
+        or _starter
     if q:
+        q = q.strip()[:2000]
+        _history = list(ss.chat[-6:])
         ss.chat.append({"role": "user", "content": q})
         if ss.auth_user:
             api_client.save_chat(ss.session, target_role, "user", q)
         with st.chat_message("user"):
             st.markdown(q)
-        ctx = ""
-        if result:
-            ctx = (f"Context: the student targets {target_role}, is "
-                   f"{result['match_percent']}% ready, and still needs: "
-                   f"{', '.join(result['all_missing']) or 'nothing'}. ")
-        hist = "\n".join(f"{m['role']}: {m['content']}" for m in ss.chat[-6:])
-        prompt = ("You are SkillBridge's friendly, concise AI career mentor for an Indian "
-                  "engineering student. " + ctx + "Answer their latest question in a few "
-                  "short paragraphs or bullets.\n\n" + hist + "\nassistant:")
         with st.chat_message("assistant"):
+            text, err, _srcs = None, None, []
             with st.spinner("Thinking…"):
-                text, err = gemini_generate(prompt)
+                _rag = rag_engine()
+                if _rag is not None:
+                    _ans = _rag.ask(q, role=target_role, skills=student_skills,
+                                    history=_history, style="mentor", chat_fn=ai_chat)
+                    err = _ans.get("error")
+                    text, _srcs = _ans.get("answer"), _ans.get("citations") or []
+                else:            # engine failed to load: plain prompt with the profile
+                    ctx = ""
+                    if result:
+                        ctx = (f"Context: the student targets {target_role}, is "
+                               f"{result['match_percent']}% ready, and still needs: "
+                               f"{', '.join(result['all_missing']) or 'nothing'}. ")
+                    hist = "\n".join(f"{m['role']}: {m['content']}" for m in ss.chat[-6:])
+                    prompt = ("You are SkillBridge's friendly, concise AI career mentor for an "
+                              "Indian student. " + ctx + "Answer their latest question in a few "
+                              "short paragraphs or bullets. Do not include URLs.\n\n"
+                              + hist + "\nassistant:")
+                    text, err = gemini_generate(prompt)
             if err:
                 show_ai_error(err)
                 ss.chat.pop()
-            else:
+            elif text:
                 st.markdown(text)
-                ss.chat.append({"role": "assistant", "content": text})
+                render_sources(_srcs, "chat_new")
+                ss.chat.append({"role": "assistant", "content": text, "sources": _srcs})
                 if ss.auth_user:
                     api_client.save_chat(ss.session, target_role, "assistant", text)
+    if ss.chat:
+        if st.button("Clear chat", icon=":material/delete:", key="mentor_clear"):
+            ss.chat = []
+            st.rerun()
 
 # ---------------------------------------------------------------- MARKET PULSE (footer, AI optional)
 st.markdown("---")
@@ -1411,11 +1626,11 @@ with st.expander("📈 Live job-market data for " + target_role):
     else:
         st.markdown("**Top in-demand skills (curated demand index):** " +
                     ", ".join(f"{sk} ({d})" for sk, d in ranked))
-        st.caption("Add a free Adzuna API key (ADZUNA_APP_ID / ADZUNA_APP_KEY in "
-                   ".streamlit/secrets.toml) to pull REAL live job postings here.")
+        st.caption("Live job ads are unavailable right now — showing the curated index.")
     if st.button("🔮 AI market summary"):
         with st.spinner("Reading the job market…"):
-            text, err = ai_market_pulse(target_role)
+            _blk = _ai_quota()
+            text, err = (None, _blk) if _blk else ai_market_pulse(target_role)
         if err:
             show_ai_error(err)
         else:
@@ -1436,5 +1651,20 @@ st.markdown(
     f'<a href="{seo.LINKEDIN_URL}" target="_blank" rel="me noopener" '
     'style="color:var(--accent2); text-decoration:none;">LinkedIn</a> &nbsp;·&nbsp; '
     f'<a href="{seo.REPO_URL}" target="_blank" rel="noopener" '
-    'style="color:var(--accent2); text-decoration:none;">Source code</a>'
+    'style="color:var(--accent2); text-decoration:none;">Source code</a> &nbsp;·&nbsp; '
+    f'<a href="{seo.REPO_URL}/issues/new" target="_blank" rel="noopener" '
+    'style="color:var(--accent2); text-decoration:none;">Report a problem</a>'
     '</div>', unsafe_allow_html=True)
+with st.expander("🔒 Privacy & how your data is used"):
+    st.markdown(
+        "- **Résumé PDFs are read in your browser** — the file itself is never uploaded. "
+        "The extracted text is used to detect your skills.\n"
+        "- **Not signed in?** Nothing is stored — closing the tab clears it.\n"
+        "- **Signed in?** Your profile (incl. résumé text), analyses, progress, JD matches and "
+        "mentor chat are saved to your account so they survive a refresh. Delete it all "
+        "anytime: sidebar → *Manage my data* → *Delete my account*.\n"
+        "- **AI features** (mentor, roadmap, cover letter, JD parsing) send the needed text — "
+        "e.g. your question, skills or the job description — to an AI model via OpenRouter. "
+        "**Smart semantic detection** sends your résumé's sentences to an embedding model the "
+        "same way; switch it off in the sidebar for keyword-only matching.\n"
+        "- Salary figures and benchmarks are indicative estimates, not guarantees.")

@@ -19,11 +19,22 @@ on:
     - cron: "17 */5 * * *"    # every 5 hours (UTC), well under the 12h limit
   workflow_dispatch: {}        # allow manual runs from the Actions tab
 
+permissions:
+  actions: write               # lets the job re-enable its own schedule (see first step)
+
 jobs:
   ping:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # GitHub auto-disables scheduled workflows after 60 days without repo activity —
+      # that is what let the app fall asleep in Dec 2026. Re-enabling via the API on
+      # every run keeps the schedule alive even when nobody commits.
+      - name: Keep this schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-alive.yml/enable" || true
+
       - name: Install selenium (Chrome is preinstalled on the runner)
         run: pip install selenium
 
