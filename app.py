@@ -433,9 +433,10 @@ def show_ai_error(err: str):
         st.warning(f"⏳ You've used the AI {_AI_SESSION_LIMIT} times in the last hour — "
                    "that's the per-visitor limit. Please try again a bit later. "
                    "Everything else in SkillBridge still works.")
-    elif e == "quota_daily":
-        st.warning("⏳ SkillBridge's AI has reached today's usage limit. It resets "
-                   "tomorrow — the analysis, plans and courses still work.")
+    elif e == "quota_daily" or "free-models-per-day" in el or "free daily" in el:
+        st.warning("⏳ SkillBridge's free AI allowance for today is used up. It resets "
+                   "at 5:30 AM IST — the analysis, study plan, courses and JD match "
+                   "still work.")
     elif e == "no_key" or "402" in e or "payment" in el or "credit" in el \
             or "401" in e or "invalid api key" in el or "403" in e:
         print(f"[skillbridge] AI unavailable: {e[:200]}")        # visible in app logs

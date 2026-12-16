@@ -87,7 +87,8 @@ class RAGService:
             "llm": {"configured": bool(llm.get_key()),
                     # format check only — the key itself is never returned
                     "key_looks_valid": llm.get_key().startswith("sk-or-"),
-                    "chat_model": llm._cfg("OPENROUTER_MODEL") or llm.CHAT_MODELS[0],
+                    "chat_models": llm.chat_models(),          # tried in this order
+                    "chat_model": llm.chat_models()[0],
                     "embed_model": llm._cfg("OPENROUTER_EMBED_MODEL") or llm.EMBED_MODELS[0]},
             "modes_available": ["bm25"] + (["dense", "hybrid"] if dense["available"] else []),
         }

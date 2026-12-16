@@ -30,7 +30,7 @@ echo Staging files (secrets, *.db and local data stay ignored by .gitignore)...
 git add -A
 rem optional commit message as the first argument, otherwise a sensible default
 set "MSG=%~1"
-if "%MSG%"=="" set "MSG=fix(pdf+semantic): keep PDF line breaks; strip contact details instead of dropping whole lines; skip name/title lines"
+if "%MSG%"=="" set "MSG=feat(ai): run on free OpenRouter models first (no payment needed); paid only as fallback; health shows free_models; friendly daily-free-limit message"
 git commit -m "%MSG%"
 
 git branch -M main

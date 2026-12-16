@@ -9,7 +9,8 @@ one module, which talks to OpenRouter's OpenAI-compatible API:
 
 Config (env var OR .streamlit/secrets.toml, checked in that order):
     OPENROUTER_API_KEY       required
-    OPENROUTER_MODEL         chat model slug        (default: google/gemini-2.0-flash-001)
+    OPENROUTER_MODEL         preferred PAID chat model; free ":free" models are tried
+                             first, so the AI works with no credit (see FREE_CHAT_MODELS)
     OPENROUTER_EMBED_MODEL   embedding model slug   (default: openai/text-embedding-3-small)
 
 Both functions retry with backoff, fall back across a model chain, and never
@@ -27,8 +28,16 @@ BASE_URL = "https://openrouter.ai/api/v1"
 _REFERER = "https://skillbridge-darshan.streamlit.app/"
 _TITLE = "SkillBridge"
 
-# Fallback chains (the configured model, if any, is tried first).
-CHAT_MODELS = ["google/gemini-2.0-flash-001", "openai/gpt-4o-mini"]
+# Chat models are tried FREE first: ":free" models need no credits, so the AI keeps working
+# on an account with no balance (OpenRouter allows ~50 free requests/day per account, or
+# ~1000/day once $10 of credit has ever been bought). Paid models are only the fallback
+# for when the free allowance is used up AND some credit remains. Override in secrets/env:
+#   OPENROUTER_FREE_MODELS / OPENROUTER_PAID_MODELS  comma-separated lists
+#   OPENROUTER_MODEL        preferred paid model (put first among the paid ones)
+#   OPENROUTER_MODEL_ORDER  "free_first" (default) or "paid_first"
+FREE_CHAT_MODELS = ["google/gemma-4-31b-it:free", "z-ai/glm-5.3:free", "openrouter/free"]
+PAID_CHAT_MODELS = ["google/gemini-2.0-flash-001", "openai/gpt-4o-mini"]
+CHAT_MODELS = FREE_CHAT_MODELS + PAID_CHAT_MODELS          # default order (for status pages)
 EMBED_MODELS = ["openai/text-embedding-3-small"]
 
 
@@ -112,16 +121,56 @@ def _models(explicit, configured_name, chain):
 
 
 # ---------------------------------------------------------------- chat
+def _list_cfg(name: str, default):
+    raw = _cfg(name)
+    items = [x.strip() for x in raw.split(",")] if raw else list(default)
+    return [x for x in items if x]
+
+
+def is_free_model(m: str) -> bool:
+    return (m or "").endswith(":free") or m == "openrouter/free"
+
+
+def chat_models(explicit: str = None) -> list:
+    """Ordered chat-model chain (free first unless OPENROUTER_MODEL_ORDER=paid_first)."""
+    if explicit:
+        return [explicit]
+    free = _list_cfg("OPENROUTER_FREE_MODELS", FREE_CHAT_MODELS)
+    paid = _list_cfg("OPENROUTER_PAID_MODELS", PAID_CHAT_MODELS)
+    preferred = _cfg("OPENROUTER_MODEL")
+    if preferred:
+        (free if is_free_model(preferred) else paid).insert(0, preferred)
+    chain = paid + free if _cfg("OPENROUTER_MODEL_ORDER").lower() == "paid_first" else free + paid
+    seen, out = set(), []
+    for m in chain:
+        if m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
+def _free_daily_cap_hit(code: int, text: str) -> bool:
+    t = (text or "").lower()
+    return code == 429 and ("per-day" in t or "per day" in t or "free-models" in t)
+
+
 def chat(prompt: str, system: str = None, model: str = None,
          temperature: float = 0.7, timeout: int = 60):
-    """Return (text, None) or (None, error_string). Retries + model fallback."""
+    """Return (text, None) or (None, error_string). Walks the model chain:
+    free models first; skips the rest of the free models once the account's free daily
+    allowance is used up (429 ...per-day), and the rest of the paid models on 402 (no
+    credit). Transient errors get one quick retry on the same model."""
     key = get_key()
     if not key:
         return None, "no_key"
     messages = ([{"role": "system", "content": system}] if system else []) + \
                [{"role": "user", "content": prompt}]
     last = "unknown error"
-    for m in _models(model, "OPENROUTER_MODEL", CHAT_MODELS):
+    skip_free = skip_paid = False
+    for m in chat_models(model):
+        free = is_free_model(m)
+        if (free and skip_free) or (not free and skip_paid):
+            continue
         for attempt in range(2):
             try:
                 r = requests.post(f"{BASE_URL}/chat/completions", headers=_headers(key),
@@ -137,13 +186,23 @@ def chat(prompt: str, system: str = None, model: str = None,
                 last = f"{r.status_code}: {(r.text or '')[:200]}"
                 if _is_fatal(r.status_code, r.text):
                     return None, last
-                if _is_transient(r.status_code, r.text) and attempt == 0:
-                    time.sleep(1.6)
+                if _free_daily_cap_hit(r.status_code, r.text):
+                    skip_free = True               # the cap is per account, not per model
+                    last = "429: free daily AI limit reached (free-models-per-day)"
+                    break
+                if r.status_code == 402:
+                    if free:
+                        skip_free = True           # e.g. negative balance blocks free use
+                    else:
+                        skip_paid = True           # no credit: other paid models fail too
+                    break
+                if _is_transient(r.status_code, r.text) and attempt == 0 and not free:
+                    time.sleep(1.6)                # free models: move on instead of waiting
                     continue
                 break
             except Exception as e:
                 last = str(e)
-                if attempt == 0:
+                if attempt == 0 and not free:
                     time.sleep(1.2)
                     continue
                 break
@@ -194,12 +253,19 @@ def embed(texts, model: str = None, timeout: int = 60):
 def credit_status(timeout: int = 15) -> dict:
     """Can the AI features run? Returns {"status": ...} only — never amounts or the key:
         ok           key works and balance is above AI_CREDIT_ALERT_USD (default 0.5)
+        free_models  balance is low, but chat runs on free models (AI still works)
         no_key       no OpenRouter key configured
         invalid_key  OpenRouter rejects the key (401/403)
-        low_credits  balance (or the key's own limit) is below the alert level
+        low_credits  balance is low and no free models are configured
         unknown      OpenRouter unreachable / unexpected reply (not treated as down)
-    Used by /v1/health/ai so an uptime monitor can e-mail the owner BEFORE users
-    start seeing "AI temporarily unavailable"."""
+    Used by /v1/health/ai so an uptime monitor can e-mail the owner when the AI breaks."""
+    out = _credit_status(timeout)
+    if out["status"] == "low_credits" and _list_cfg("OPENROUTER_FREE_MODELS", FREE_CHAT_MODELS):
+        out = dict(out, status="free_models")
+    return out
+
+
+def _credit_status(timeout: int = 15) -> dict:
     key = get_key()
     if not key:
         return {"status": "no_key"}
