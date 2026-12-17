@@ -521,23 +521,39 @@ def cached_export(_session, key):
 # their email. It used to be sha256(constant + email) — but the formula is in this
 # public repo, so anyone knowing an email could log in as that user. It's now an
 # HMAC keyed with a server-side secret (OAUTH_PEPPER, else [auth].cookie_secret);
-# accounts still on the old password are moved to the new one on their next sign-in.
+# accounts still on an older password are moved to the current one on their next
+# sign-in. To rotate the secret without locking users out, put the old value in
+# OAUTH_PEPPER_PREVIOUS (top-level secret; comma-separate several) before changing it.
+def _secret_value(name: str, section: str = None) -> str:
+    try:
+        if section:
+            return str(st.secrets[section].get(name, "") or "") if section in st.secrets else ""
+        return str(st.secrets.get(name, "") or "")
+    except Exception:
+        return ""
+
+
 def _legacy_oauth_password(email: str) -> str:
     return hashlib.sha256(("skbridge-oauth::" + email).encode()).hexdigest()[:24]
 
 
-def _oauth_password(email: str) -> str:
-    pepper = ""
-    try:
-        pepper = str(st.secrets.get("OAUTH_PEPPER", "") or "")
-        if not pepper and "auth" in st.secrets:
-            pepper = str(st.secrets["auth"].get("cookie_secret", "") or "")
-    except Exception:
-        pepper = ""
-    if not pepper:                      # local dev without secrets: keep old behaviour
-        return _legacy_oauth_password(email)
+def _peppered_password(pepper: str, email: str) -> str:
     return hmac.new(pepper.encode(), ("skbridge-oauth::" + email).encode(),
                     hashlib.sha256).hexdigest()[:32]
+
+
+def _oauth_password(email: str) -> str:
+    pepper = _secret_value("OAUTH_PEPPER") or _secret_value("cookie_secret", "auth")
+    if not pepper:                      # local dev without secrets: keep old behaviour
+        return _legacy_oauth_password(email)
+    return _peppered_password(pepper, email)
+
+
+def _older_oauth_passwords(email: str) -> list:
+    """Passwords an account may still have from before a secret rotation."""
+    olds = [_peppered_password(p.strip(), email)
+            for p in _secret_value("OAUTH_PEPPER_PREVIOUS").split(",") if p.strip()]
+    return olds + [_legacy_oauth_password(email)]
 
 
 def _google_backend_login(email: str):
@@ -546,11 +562,12 @@ def _google_backend_login(email: str):
     ok, _m, sess = api_client.authenticate(email, pw)
     if ok:
         return True, sess
-    legacy = _legacy_oauth_password(email)
-    if legacy != pw:
-        ok, _m, sess = api_client.authenticate(email, legacy)
+    for old in _older_oauth_passwords(email):
+        if old == pw:
+            continue
+        ok, _m, sess = api_client.authenticate(email, old)
         if ok:
-            api_client.change_password(sess, pw)    # rotate off the guessable password
+            api_client.change_password(sess, pw)    # move the account to the current secret
             return True, sess
     ok, _m, sess = api_client.register(email, pw)
     return ok, sess
