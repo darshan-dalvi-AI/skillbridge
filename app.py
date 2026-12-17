@@ -33,7 +33,7 @@ from analyzer import (
 )
 from courses_data import get_courses
 from market_data import curated_market, ai_market_pulse
-from jobs_api import fetch_live_skills, match_live
+from jobs_api import fetch_live_skills, match_live, SKILL_MATCH_VERSION
 from share_card import build_share_card
 from report import build_report_pdf
 import auth
@@ -482,9 +482,10 @@ def _login_form():
 
 
 @st.cache_data(ttl=1800, show_spinner="Pulling live job-market data…")
-def cached_live_skills(role):
+def cached_live_skills(role, match_version):
     """Cache live job-market fetch per role (30 min) so Adzuna isn't hit on
-    every rerun and the demo stays snappy."""
+    every rerun and the demo stays snappy. `match_version` is part of the cache
+    key, so changing the skill-matching rules refreshes results immediately."""
     ranked, meta = fetch_live_skills(role)
     if meta.get("source") != "adzuna":       # logged once per cache miss (owner-only logs)
         print(f"[skillbridge] live jobs unavailable for {role}: {meta}")
@@ -1147,7 +1148,7 @@ with tabs[1]:
     if not student_skills:
         st.info("👈 Add your skills in the sidebar to match against the live market.")
     else:
-        ranked, meta = cached_live_skills(target_role)
+        ranked, meta = cached_live_skills(target_role, SKILL_MATCH_VERSION)
         if meta.get("source") == "adzuna":
             st.success(f"🔴 LIVE — analysed {meta.get('jobs', 0)} real job ads for "
                        f"{target_role} in India (Adzuna API).")
@@ -1643,7 +1644,7 @@ with tabs[7]:
 # ---------------------------------------------------------------- MARKET PULSE (footer, AI optional)
 st.markdown("---")
 with st.expander("📈 Live job-market data for " + target_role):
-    ranked, meta = cached_live_skills(target_role)
+    ranked, meta = cached_live_skills(target_role, SKILL_MATCH_VERSION)
     if meta.get("source") == "adzuna":
         st.markdown(f"**🔴 LIVE — top skills from {meta.get('jobs', 0)} real Adzuna job "
                     f"ads in India:**")

@@ -30,7 +30,7 @@ echo Staging files (secrets, *.db and local data stay ignored by .gitignore)...
 git add -A
 rem optional commit message as the first argument, otherwise a sensible default
 set "MSG=%~1"
-if "%MSG%"=="" set "MSG=fix(jobs): strict skill matching for live job ads (no C from C-suite; generic words only for roles that need them)"
+if "%MSG%"=="" set "MSG=fix(jobs): include SKILL_MATCH_VERSION in live-jobs cache key so new matching rules apply immediately"
 git commit -m "%MSG%"
 
 git branch -M main

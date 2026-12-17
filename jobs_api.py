@@ -25,6 +25,10 @@ from market_data import curated_market
 
 ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/{country}/search/1"
 
+# Bump whenever the job-ad skill matching rules change, so cached live results
+# (app.py caches them for 30 min) are recomputed with the new rules right away.
+SKILL_MATCH_VERSION = 2
+
 
 def get_adzuna_creds():
     try:
