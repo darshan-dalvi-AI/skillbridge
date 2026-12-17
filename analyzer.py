@@ -77,6 +77,73 @@ def extract_skills(text: str) -> list:
     return list(_extract_skills_cached(text))
 
 
+# ---------------------------------------------------------------- strict (job-ad) matching
+# Real job ads are full of everyday words that happen to match a skill name. The live
+# Adzuna match showed "C" (from "C-suite", "Grade C"), "Strategy", "Testing", "Routing"
+# and "Planning" in AI-Engineer ads. extract_skills_strict() is the stricter version
+# used for job ads; résumé parsing keeps the forgiving extract_skills().
+
+# Skills that are also generic business/soft-skill words: in job ads they only count when
+# they belong to the role being searched (e.g. "Routing" for a Telecom Network Engineer).
+GENERIC_SKILLS = frozenset({
+    "Strategy", "Planning", "Testing", "Analytics", "Routing", "Communication",
+    "Documentation", "Research", "Execution", "Monitoring", "Scheduling", "Compliance",
+    "Inspection", "Negotiation", "Marketing", "Sales", "Networking", "Logistics",
+    "Procurement", "Recruitment", "Budgeting", "Forecasting", "Debugging",
+    "Troubleshooting", "Validation", "Calibration", "Cloud", "Databases", "Algorithms",
+    "Electronics", "Sustainability", "Accounting", "Banking", "Billing", "Payroll",
+    "Taxation", "Auditing", "Advertising", "Branding", "Publication", "Submissions",
+    "Roadmapping", "Commissioning", "Diagnostics", "Sensors", "Motors", "Wiring",
+    "Pipeline", "Problem Solving", "Team Management", "Stakeholder Management",
+})
+
+# Product names that are also everyday English ("react quickly", "excel at", "a spark of"):
+# count them only when written with the product's capital letter.
+CASE_SENSITIVE_SKILLS = frozenset({
+    "React", "Excel", "Spark", "Swift", "Unity", "Oracle", "Flask", "Redux", "Keras",
+    "Spacy", "Seaborn", "Pandas", "Prometheus", "Transformers", "Cadence", "Creo",
+})
+
+# One-letter languages need a clear programming context.
+_C_CONTEXT = re.compile(
+    r"(?<![A-Za-z0-9])C\s*(?:/|,|&|(?i:and|or))\s*C\+\+"
+    r"|C\+\+\s*(?:/|,|&|(?i:and|or))\s*C(?![A-Za-z0-9+#])"
+    r"|(?<![A-Za-z0-9])C\s+(?i:programming|language|developer|coding)"
+    r"|(?i:programming|coding|proficiency|proficient|experience)\s+(?i:in|with)\s+C(?![A-Za-z0-9+#])")
+_R_CONTEXT = re.compile(
+    r"(?<![A-Za-z0-9])R\s*(?:/|,|&|(?i:and|or))\s*(?i:python|sas|sql|stata|matlab|spss)"
+    r"|(?i:python|sas|sql|stata|matlab|spss)\s*(?:/|,|&|(?i:and|or))\s*R(?![A-Za-z0-9+#])"
+    r"|(?<![A-Za-z0-9])R\s+(?i:programming|language|studio|packages?)"
+    r"|RStudio|(?i:programming|coding|proficiency|proficient|experience)\s+(?i:in|with)\s+R(?![A-Za-z0-9+#])")
+
+
+def _role_skills(role) -> set:
+    req = ROLE_REQUIREMENTS.get(role or "", {})
+    return set(req.get("core", [])) | set(req.get("bonus", []))
+
+
+def extract_skills_strict(text: str, role: str = None) -> list:
+    """extract_skills() for job ads: drops one-letter languages without a programming
+    context, lower-case uses of product names that are also English words, and generic
+    business words unless they belong to `role`'s requirements."""
+    if not text:
+        return []
+    role_skills = _role_skills(role)
+    out = []
+    for skill in _extract_skills_cached(text):
+        if skill == "C" and not _C_CONTEXT.search(text):
+            continue
+        if skill == "R" and not _R_CONTEXT.search(text):
+            continue
+        if skill in CASE_SENSITIVE_SKILLS and not re.search(
+                r"(?<![A-Za-z0-9+#])" + re.escape(skill) + r"(?![A-Za-z0-9+#])", text):
+            continue
+        if skill in GENERIC_SKILLS and skill not in role_skills:
+            continue
+        out.append(skill)
+    return out
+
+
 def analyze_gap(student_skills: list, target_role: str) -> dict:
     """
     Compare the student's skills against a target role.

@@ -20,7 +20,7 @@ import urllib.request
 import urllib.parse
 from collections import Counter
 
-from analyzer import extract_skills
+from analyzer import extract_skills_strict
 from market_data import curated_market
 
 ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/{country}/search/1"
@@ -38,11 +38,13 @@ def get_adzuna_creds():
     return os.environ.get("ADZUNA_APP_ID", ""), os.environ.get("ADZUNA_APP_KEY", "")
 
 
-def _skills_from_results(results):
+def _skills_from_results(results, role=None):
+    """Count, per skill, how many ads mention it. Uses the strict job-ad matcher, so
+    "C-suite" isn't C and "strategy" only counts for roles that need Strategy."""
     counter = Counter()
     for job in results:
         text = (job.get("title", "") or "") + ". " + (job.get("description", "") or "")
-        for sk in extract_skills(text):
+        for sk in extract_skills_strict(text, role):
             counter[sk] += 1
     return counter
 
@@ -67,7 +69,7 @@ def fetch_live_skills(role, country="in", max_jobs=25, timeout=12):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         results = data.get("results", []) or []
-        ranked = _skills_from_results(results).most_common(12)
+        ranked = _skills_from_results(results, role).most_common(12)
         if not ranked:
             return curated_market(role, top_n=12), {"source": "curated", "error": "no_skills"}
         return ranked, {"source": "adzuna", "jobs": len(results),
