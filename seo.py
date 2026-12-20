@@ -28,7 +28,7 @@ MARKER = "<!-- skillbridge-seo v1 -->"
 APP_URL = "https://skillbridge-darshan.streamlit.app/"
 REPO_URL = "https://github.com/darshan-dalvi-AI/skillbridge"
 GITHUB_URL = "https://github.com/darshan-dalvi-AI"
-LINKEDIN_URL = "https://www.linkedin.com/in/darshan-dalvi"
+LINKEDIN_URL = "https://www.linkedin.com/in/darshan-dalvi-844a31289"
 OG_IMAGE = "https://raw.githubusercontent.com/darshan-dalvi-AI/skillbridge/main/og-image.png"
 
 # 53 chars — within the recommended 50-60 range
