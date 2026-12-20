@@ -57,6 +57,6 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-26 tests cover `analyzer`, `semantic`, `planner`, `cover_letter`, and the nudge
-composer. `.github/workflows/ci.yml` runs them on every push — a green badge for
+113 tests cover `analyzer`, `semantic`, `planner`, `cover_letter`, the nudge
+composer, LLM settings, accounts and the RAG API. `.github/workflows/ci.yml` runs them on every push — a green badge for
 your repo and viva.
