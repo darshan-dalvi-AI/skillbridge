@@ -138,7 +138,7 @@ streamlit run app.py
 - Weighted scoring logic (core vs bonus skills)
 - PDF text extraction with pdfplumber
 - Prompt engineering for structured roadmap generation
-- Modular code design (UI / logic / data separated for clean viva defense)
+- Modular code design (UI / logic / data kept separate)
 
 ---
 
