@@ -26,7 +26,7 @@ skills and a target role, then generates a concrete roadmap to close it.
 
 - 📄 **Resume upload** — extracts skills automatically from a PDF
 - ✅ **Manual skill select** — alternative to uploading
-- 🎯 **8 target roles** — AI/ML Engineer, Data Analyst, Frontend, Backend, and more
+- 🎯 **121 target roles** — AI/ML Engineer, Data Analyst, Frontend, Backend, and more
 - 📊 **Visual gap report** — match score, skills you have ✓, skills missing ✗
 - 🤖 **AI roadmap** — an LLM (via OpenRouter) generates an ordered learning plan with free resources
 - 🎨 **Futuristic glassmorphism UI** — animated, modern, mobile-friendly
