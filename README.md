@@ -12,7 +12,7 @@
 
 **🔗 Live demo:** **https://skillbridge-darshan.streamlit.app**
 
-**📡 Live API docs:** **https://skillbridge-api-2vks.onrender.com/docs**
+**📡 Live API docs:** **https://p01--skillbridge-api--bysjfqj4xb8r.code.run/docs**
 
 > A project by **Darshan Dalvi** · Computer Engineering
 
@@ -97,7 +97,7 @@ Endpoints, guardrails and the full evaluation are in [RAG_API.md](RAG_API.md).
 
 - 113 automated tests run on every push with GitHub Actions
 - CI also builds the Docker image and smoke-tests the running API
-- App is hosted on Streamlit Cloud, API on Render
+- App is hosted on Streamlit Cloud, API on Northflank (Docker, auto-deployed from `main`)
 
 ```bash
 pip install -r requirements.txt -r requirements-api.txt pytest httpx
