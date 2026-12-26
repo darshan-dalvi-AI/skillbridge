@@ -8,7 +8,7 @@
 #   * skillbridge-api  (native Python, live at https://skillbridge-api-2vks.onrender.com)
 #       build: pip install -r requirements.txt
 #       start: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
-#       env:   DATABASE_URL, OPENROUTER_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY
+#       env:   DATABASE_URL, OPENROUTER_API_KEY   (Adzuna is only used by the Streamlit app)
 #     It auto-deploys from GitHub, so it serves the same v2 code as the Docker service.
 #   * the old Streamlit "skillbridge-web" Render service was deleted (2026-06-14); the web
 #     app lives on Streamlit Community Cloud.
