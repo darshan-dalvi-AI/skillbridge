@@ -5,7 +5,7 @@ hybrid search over a curated career knowledge base, grounded answers with
 citations, learning roadmaps that only use verified links, a retrieval
 evaluation harness, Docker packaging and a public deployment.
 
-- **Live API docs:** `https://skillbridge-api-2vks.onrender.com/docs`
+- **Live API docs:** `https://p01--skillbridge-api--bysjfqj4xb8r.code.run/docs`
 - **Status:** `GET /v1/status` · **Eval:** `GET /v1/eval`
 
 ## Architecture
@@ -54,11 +54,11 @@ The Streamlit app uses this same engine in-process: the **AI Mentor** (`style="m
 history) and the **AI roadmap** show the knowledge-base sources they cite, with real course links.
 
 ```bash
-curl -X POST https://skillbridge-api-2vks.onrender.com/v1/search \
+curl -X POST https://p01--skillbridge-api--bysjfqj4xb8r.code.run/v1/search \
   -H "content-type: application/json" \
   -d '{"query": "how do I learn to package apps in containers", "k": 3}'
 
-curl -X POST https://skillbridge-api-2vks.onrender.com/v1/ask \
+curl -X POST https://p01--skillbridge-api--bysjfqj4xb8r.code.run/v1/ask \
   -H "content-type: application/json" \
   -d '{"question": "What should I learn first?", "role": "Data Engineer", "skills": ["Python"]}'
 ```
@@ -128,9 +128,10 @@ pip install -r requirements-dev.txt && pytest -q
 
 ## Deploy
 
-- **Existing service** (`skillbridge-api`, native Python on Render) auto-deploys v2 on
-  every push — add `OPENROUTER_API_KEY` under *Environment*.
-- **Docker service:** Render → *New + → Blueprint* → this repo → paste
+- **Live service** (`skillbridge-api` on Northflank): builds the `Dockerfile` and
+  auto-deploys on every push to `main`. Set `OPENROUTER_API_KEY` and `DATABASE_URL`
+  under *Environment*; port `8000`, readiness check on `/`.
+- **Alternative (Render, Docker):** Render → *New + → Blueprint* → this repo → paste
   `OPENROUTER_API_KEY` → Apply. `render.yaml` defines only `skillbridge-rag-api`.
 - CI (`.github/workflows/ci.yml`) runs the test suite **and** builds + smoke-tests
   the Docker image on every push.
